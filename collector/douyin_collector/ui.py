@@ -99,14 +99,19 @@ class App:
             }
 
     # ---------- 작업 ----------
-    def start(self, action: str, keywords: list[str] | None, top: int | None) -> str | None:
+    def start(self, action: str, keywords: list[str] | None, top: int | None,
+              ids: list[str] | None = None) -> str | None:
         with self.lock:
             if self.running:
                 return "이미 작업이 진행 중입니다."
             self.running = True
             self.error = ""
+        if action == "download_selected" and not ids:
+            with self.lock:
+                self.running = False
+            return "다운로드할 영상을 먼저 골라 주세요."
         self.save_settings(keywords, top)
-        threading.Thread(target=self._run, args=(action,), daemon=True).start()
+        threading.Thread(target=self._run, args=(action, ids), daemon=True).start()
         return None
 
     def _set_stage(self, stage: str) -> None:
@@ -114,7 +119,7 @@ class App:
             self.stage = stage
             self.version += 1
 
-    def _run(self, action: str) -> None:
+    def _run(self, action: str, ids: list[str] | None = None) -> None:
         try:
             if action == "login":
                 self._login()
@@ -133,6 +138,10 @@ class App:
                     with self.lock:
                         self.dl.update(accepted=0, want=top, current="")
                     self._download_round(top, set())
+                elif action == "download_selected":
+                    with self.lock:
+                        self.dl.update(accepted=0, want=len(ids), current="")
+                    self._download_round(len(ids), set(), only=ids)
             self._set_stage("done")
             self.log("작업이 끝났습니다.")
         except Exception as e:  # noqa: BLE001 - 화면에 오류를 보여 주기 위해
@@ -220,14 +229,23 @@ class App:
         n = sum(j.passed for j in judged)
         self.log(f"선별 완료: {len(judged)}개 중 {n}개가 70점 이상")
 
-    def _download_round(self, need: int, attempted: set[str], base: int = 0) -> int:
-        """70점 이상 후보 중 아직 시도하지 않은 것을 need 편이 모일 때까지 받는다."""
+    def _download_round(self, need: int, attempted: set[str], base: int = 0,
+                        only: list[str] | None = None) -> int:
+        """70점 이상 후보 중 아직 시도하지 않은 것을 need 편이 모일 때까지 받는다.
+
+        only 가 있으면 점수와 상관없이 그 영상들만 (사용자가 화면에서 고른 것) 받는다.
+        """
         from .download import download
 
         self._set_stage("download")
         cfg = self.load_config()
         judged, _ = self.ranked()
-        targets = [j.video for j in judged if j.passed and j.video.aweme_id not in attempted]
+        if only is not None:
+            chosen = set(only)
+            targets = [j.video for j in judged if j.video.aweme_id in chosen]
+            self.log(f"고른 영상 {len(targets)}편을 받습니다.")
+        else:
+            targets = [j.video for j in judged if j.passed and j.video.aweme_id not in attempted]
         if not targets:
             self.log("새로 받을 후보가 없습니다.")
             return 0
@@ -383,7 +401,8 @@ def make_handler(app: App):
             if u.path == "/api/run":
                 kws = [k.strip() for k in b.get("keywords") or [] if k.strip()]
                 top = int(b["top"]) if str(b.get("top") or "").isdigit() else None
-                err = app.start(b.get("action", "all"), kws or None, top)
+                ids = [str(x) for x in b.get("ids") or []]
+                err = app.start(b.get("action", "all"), kws or None, top, ids or None)
                 self._json({"ok": err is None, "error": err})
             elif u.path == "/api/login_done":
                 app.login_done()

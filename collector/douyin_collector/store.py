@@ -15,11 +15,17 @@ _VIDEO_FIELDS = {f.name for f in fields(Video)}
 def load_collected(path: Path) -> dict[str, Video]:
     out: dict[str, Video] = {}
     if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
+        # splitlines() 는 제목 안의 U+2028 같은 특수 줄바꿈 문자에서도 잘라 버려 JSON 이 깨진다.
+        # 저장할 때 줄 구분은 '\n' 하나뿐이므로 그것으로만 나눈다.
+        for line in path.read_text(encoding="utf-8").split("\n"):
+            if not line.strip():
+                continue
+            try:
                 d = json.loads(line)
-                v = Video(**{k: d[k] for k in d if k in _VIDEO_FIELDS})
-                out[v.aweme_id] = v
+            except ValueError:
+                continue  # 깨진 줄 하나 때문에 전체가 멈추지 않게
+            v = Video(**{k: d[k] for k in d if k in _VIDEO_FIELDS})
+            out[v.aweme_id] = v
     return out
 
 
@@ -28,7 +34,7 @@ def save_collected(path: Path, videos: dict[str, Video]) -> None:
     tmp = path.with_suffix(".tmp")
     with tmp.open("w", encoding="utf-8") as f:
         for v in videos.values():
-            f.write(json.dumps(v.__dict__, ensure_ascii=False) + "\n")
+            f.write(json.dumps(v.__dict__) + "\n")  # ASCII 로 저장: 특수 줄바꿈 문자도 \uXXXX 로 남음
     tmp.replace(path)
 
 

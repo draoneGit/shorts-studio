@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, Iterator
 
@@ -53,6 +54,14 @@ def is_search_api(url: str) -> bool:
     return any(h in url for h in SEARCH_API_HINTS)
 
 
+_LINE_BREAKS = re.compile(r"[\r\n\u2028\u2029\x0b\x0c\x1c-\x1e\x85]+")
+
+
+def _one_line(s: str) -> str:
+    """제목을 한 줄로. 도우인 제목에는 U+2028 같은 특수 줄바꿈이 섞여 있을 때가 있다."""
+    return _LINE_BREAKS.sub(" ", s).strip()
+
+
 def _int(v: Any) -> int:
     try:
         return int(v or 0)
@@ -89,7 +98,7 @@ def aweme_to_video(a: dict, keyword: str = "") -> Video | None:
     return Video(
         aweme_id=vid,
         url=f"https://www.douyin.com/video/{vid}",
-        title=(a.get("desc") or "").replace("\n", " ").strip(),
+        title=_one_line(a.get("desc") or ""),
         author_name=author.get("nickname") or "",
         author_id=str(author.get("uid") or ""),
         author_sec_uid=author.get("sec_uid") or "",
