@@ -1,7 +1,10 @@
 import json
 
 from douyin_collector.parse import is_search_api, videos_from_response
-from douyin_collector.scoring import Rules, judge, rank
+import datetime as dt
+
+from douyin_collector.scoring import (Rules, hard_filter, ingredient_points, judge, kid_taste_points,
+                                      percentiles, popularity_points, rank, simplicity_points)
 from douyin_collector import store
 
 
@@ -58,34 +61,76 @@ def test_duration_in_seconds_is_kept():
     assert v.duration_s == 40.0
 
 
-def test_judge_filters():
+NOW = dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc)
+
+
+def one(**kw):
+    return videos_from_response({"data": [aweme("x", **kw)]})[0]
+
+
+def test_hard_filters():
     r = Rules()
-    good, long_ = videos_from_response(GENERAL)
-    assert judge(good, r).passed
-    j = judge(long_, r)
-    assert not j.passed and any("길이" in x for x in j.reasons)
+    assert hard_filter(one(), r) == []
+    assert hard_filter(one(dur_ms=95000), r)
+    assert hard_filter(one(w=1920, h=1080), r)
+    assert hard_filter(one(w=540, h=960), r)          # 720p 미만
+    assert hard_filter(one(desc="小米辣炒蛋"), r)
+    assert hard_filter(one(desc="宝宝早餐 不辣 鸡蛋"), r) == []   # '안 맵다'는 통과
+    assert hard_filter(one(desc="早餐 加点料酒"), r)
+    assert hard_filter(one(desc="早餐 购物车同款"), r)
+    j = judge(one(dur_ms=95000), r)
+    assert not j.passed and j.score == 0
 
-    spicy = videos_from_response({"data": [aweme("4", desc="麻辣早餐")]})[0]
-    assert not judge(spicy, r).passed
-    wide = videos_from_response({"data": [aweme("5", w=1920, h=1080)]})[0]
-    assert not judge(wide, r).passed
-    few = videos_from_response({"data": [aweme("6", likes=10, collect=0)]})[0]
-    assert not judge(few, r).passed
+
+def test_item_points():
+    r = Rules()
+    assert ingredient_points("鸡蛋 吐司 牛奶", r)[0] == 20
+    assert ingredient_points("鸡蛋", r)[0] == 10
+    assert ingredient_points("油条 鸡蛋 牛奶", r)[0] == 0
+    assert kid_taste_points("芝士吐司", r)[0] == 15
+    assert kid_taste_points("孜然 吐司", r)[0] == 0
+    assert simplicity_points("5分钟搞定")[0] == 15
+    assert simplicity_points("40分钟")[0] == 0
+    assert simplicity_points("烤箱 5分钟")[0] == 0
+    assert simplicity_points("简单")[0] == 7.5
 
 
-def test_rank_orders_passed_first_by_score():
-    vids = videos_from_response({"data": [
-        aweme("a", likes=2000, collect=10),
-        aweme("b", likes=900000, collect=100000),
-        aweme("c", desc="麻辣", likes=5000000),
-    ]})
-    ids = [j.video.aweme_id for j in rank(vids, Rules())]
-    assert ids == ["b", "a", "c"]
+def test_popularity_levels_and_adjustments():
+    r = Rules()
+    v = one(likes=10000, collect=100)                  # 저장 비율 낮음
+    assert popularity_points(v, 0.95, r, NOW)[0] == 20
+    assert popularity_points(v, 0.6, r, NOW)[0] == 10
+    assert popularity_points(v, 0.3, r, NOW)[0] == 0
+    saved = one(likes=10000, collect=5000)             # 저장 비율 0.5 → 한 단계 위
+    assert popularity_points(saved, 0.6, r, NOW)[0] == 20
+    old = dict(aweme("o", likes=10000, collect=100), create_time=1600000000)  # 2020년
+    oldv = videos_from_response({"data": [old]})[0]
+    assert popularity_points(oldv, 0.95, r, NOW)[0] == 10
+
+
+def test_full_score_and_manual_override():
+    r = Rules()
+    v = one(desc="5分钟 芝士吐司 鸡蛋 牛奶")
+    j = judge(v, r, pct=0.95, now=NOW)
+    # 재료20 + 인기20 + 입맛15 + 간단15 + 비주얼10(가정) + 편집5(가정)
+    assert j.score == 85 and j.passed
+    j2 = judge(v, r, pct=0.95, manual={"visual": "0", "edit": "0"}, now=NOW)
+    assert j2.score == 70 and j2.passed
+    j3 = judge(one(desc="早餐"), r, pct=0.3, now=NOW)
+    assert not j3.passed
+
+
+def test_rank_percentile_per_keyword():
+    vids = videos_from_response({"data": [aweme(str(i), likes=1000 * (i + 1), collect=0) for i in range(10)]}, "kw")
+    pct = percentiles(vids)
+    assert pct["9"] == 1.0 and pct["0"] == 0.1
+    ranked = rank(vids, Rules(), now=NOW)
+    assert ranked[0].video.aweme_id == "9"
 
 
 def test_rules_from_dict_ignores_unknown():
     r = Rules.from_dict({"max_duration_s": 60, "nope": 1})
-    assert r.max_duration_s == 60
+    assert r.max_duration_s == 60 and r.top_n == 20 and r.pass_score == 70
 
 
 def test_store_roundtrip(tmp_path):
@@ -97,8 +142,11 @@ def test_store_roundtrip(tmp_path):
     store.save_collected(p, coll)
     back = store.load_collected(p)
     assert back["111"].hashtags == ["儿童早餐"]
+    m = tmp_path / "manual.csv"
+    m.write_text("aweme_id,visual,edit\n111,20,10\n", encoding="utf-8-sig")
+    assert store.load_manual_scores(m) == {"111": {"visual": "20", "edit": "10"}}
     out = tmp_path / "cand.csv"
     store.save_candidates(out, rank(list(back.values()), Rules()))
     text = out.read_text(encoding="utf-8-sig")
-    assert text.splitlines()[0].startswith("passed,score,url,category")
+    assert text.splitlines()[0].startswith("passed,score,재료,인기")
     assert "https://www.douyin.com/video/111" in text

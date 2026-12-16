@@ -3,8 +3,8 @@
     python -m douyin_collector login              # 처음 한 번: 도우인 로그인
     python -m douyin_collector search             # 키워드 검색 → data/collected.jsonl
     python -m douyin_collector select             # 선별 → data/candidates.csv
-    python -m douyin_collector download --top 10  # 통과한 상위 10개 다운로드
-    python -m douyin_collector run --top 10       # 위 세 단계를 한 번에
+    python -m douyin_collector download           # 70점 이상 중 상위 20편 다운로드
+    python -m douyin_collector run                # 위 세 단계를 한 번에
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 from . import browser, store
 from .scoring import Rules, rank
 
-DEFAULT_KEYWORDS = ["儿童早餐", "宝宝早餐", "儿童早餐食谱", "宝宝早餐简单", "小学生早餐", "快手早餐 孩子"]
+DEFAULT_KEYWORDS = ["儿童早餐", "宝宝早餐", "小学生早餐", "5分钟早餐", "快手早餐"]
 
 
 def _load_config(path: Path) -> dict:
@@ -53,13 +53,15 @@ def cmd_select(args, cfg) -> list:
     collected = store.load_collected(args.data / "collected.jsonl")
     if not collected:
         raise SystemExit("수집된 영상이 없습니다. 먼저 search 를 실행하세요.")
-    judged = rank(list(collected.values()), Rules.from_dict(cfg.get("rules", {})))
+    rules = Rules.from_dict(cfg.get("rules", {}))
+    manual = store.load_manual_scores(args.data / "manual_scores.csv")
+    judged = rank(list(collected.values()), rules, manual)
     out = args.data / "candidates.csv"
     store.save_candidates(out, judged)
     passed = [j for j in judged if j.passed]
     print(f"{len(judged)}개 중 {len(passed)}개 통과 → {out}")
     for j in passed[:10]:
-        print(f"  {j.score:5.1f}  ♥{j.video.digg_count:>8,}  {j.video.duration_s:>4.0f}s  {j.video.title[:40]}")
+        print(f"  {j.score:5.1f}점  ♥{j.video.digg_count:>8,}  {j.video.duration_s:>4.0f}s  {j.video.title[:40]}")
     return passed
 
 
@@ -68,7 +70,8 @@ def cmd_download(args, cfg, passed=None) -> None:
 
     if passed is None:
         passed = cmd_select(args, cfg)
-    targets = [j.video for j in passed[: args.top]]
+    top = args.top or Rules.from_dict(cfg.get("rules", {})).top_n
+    targets = [j.video for j in passed[:top]]
     if not targets:
         print("다운로드할 영상이 없습니다.")
         return
@@ -101,7 +104,7 @@ def main(argv=None) -> None:
     sub.add_parser("select", help="수집한 영상 선별")
     for name in ("download", "run"):
         p = sub.choices[name] if name in sub.choices else sub.add_parser(name, help="선별된 영상 다운로드")
-        p.add_argument("--top", type=int, default=10, help="통과한 영상 중 상위 몇 개를 받을지")
+        p.add_argument("--top", type=int, default=None, help="통과한 영상 중 상위 몇 편을 받을지 (기본 20)")
         p.add_argument("--out", type=Path, default=Path("downloads"))
         p.add_argument("--sleep", type=float, default=3.0, help="영상 사이 대기 초")
 

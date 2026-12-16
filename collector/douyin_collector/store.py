@@ -45,7 +45,8 @@ def merge(existing: dict[str, Video], new: list[Video]) -> int:
 def save_candidates(path: Path, judged: list[Judged]) -> None:
     """엑셀에서 바로 열리도록 UTF-8 BOM CSV. 'url', 'category' 열은 다운로드 도구 입력과 호환."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    cols = ["passed", "score", "url", "category", "title", "author_name", "duration_s",
+    cols = ["passed", "score", "재료", "인기", "아이입맛", "간단함", "비주얼", "편집",
+            "url", "category", "title", "author_name", "duration_s",
             "digg_count", "collect_count", "share_count", "comment_count", "play_count",
             "width", "height", "create_time", "hashtags", "keyword", "aweme_id", "reasons"]
     with path.open("w", encoding="utf-8-sig", newline="") as f:
@@ -55,3 +56,15 @@ def save_candidates(path: Path, judged: list[Judged]) -> None:
             row = j.to_row()
             row["category"] = j.video.keyword
             w.writerow(row)
+
+
+def load_manual_scores(path: Path) -> dict[str, dict]:
+    """사람이 매긴 비주얼(0~20)·편집(0~10) 점수. 열: aweme_id, visual, edit"""
+    out: dict[str, dict] = {}
+    if path.exists():
+        with path.open(encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                aid = (row.get("aweme_id") or "").strip()
+                if aid:
+                    out[aid] = {k: (row.get(k) or "").strip() for k in ("visual", "edit")}
+    return out
