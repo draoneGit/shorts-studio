@@ -3,9 +3,10 @@ chcp 65001 >nul
 setlocal
 rem ============================================================
 rem  도우인 아이 아침요리 영상 수집기 - 한 번에 실행
-rem  더블클릭하면: 최신 코드 받기 -> 필요한 패키지 설치 -> (처음이면) 로그인 -> 검색+선별+다운로드
-rem  받을 개수 바꾸기:  run.bat 30   (기본: 70점 이상 중 상위 20편)
-rem  다시 로그인하기:   run.bat login
+rem  더블클릭하면: 최신 코드 받기 -> 필요한 패키지 설치 -> 웹 화면 열기
+rem  웹 화면에서 로그인, 검색, 선별, 다운로드를 실행하고 진행 상황을 봅니다.
+rem  웹 화면 없이 실행:  run.bat cli 30   (30 = 받을 개수, 기본 20편)
+rem  다시 로그인하기:     run.bat login
 rem  최신 코드는 GitHub main 에서 ZIP 으로 받습니다 (git 필요 없음). 끄려면 AUTO_UPDATE=0.
 rem  로그인 정보(.douyin_profile), data, downloads, config.json 은 건드리지 않습니다.
 rem ============================================================
@@ -49,7 +50,17 @@ if "%NEED_INSTALL%"=="1" (
 )
 
 if /i "%~1"=="login" goto :login
-if not "%~1"=="" set TOP=--top %~1
+if /i "%~1"=="cli" goto :cli
+
+rem ---------- 기본: 웹 화면 ----------
+echo.
+echo [웹 화면] 브라우저에 진행 화면이 열립니다. 작업이 끝날 때까지 이 창은 닫지 마세요.
+%PY% -m douyin_collector --channel %BROWSER% ui || goto :fail
+goto :end
+
+rem ---------- run.bat cli [개수]: 웹 화면 없이 명령창에서 실행 ----------
+:cli
+if not "%~2"=="" set TOP=--top %~2
 if not exist ".douyin_profile" goto :login
 goto :run
 
@@ -58,6 +69,7 @@ echo.
 echo [로그인] Edge 창이 열리면 도우인 앱으로 QR 코드를 스캔하세요.
 %PY% -m douyin_collector --channel %BROWSER% login || goto :fail
 if /i "%~1"=="login" goto :end
+if /i not "%~1"=="cli" goto :end
 
 :run
 echo.

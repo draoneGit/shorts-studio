@@ -5,6 +5,7 @@
     python -m douyin_collector select             # 선별 → data/candidates.csv
     python -m douyin_collector download           # 70점 이상 중 상위 20편 다운로드
     python -m douyin_collector run                # 위 세 단계를 한 번에
+    python -m douyin_collector ui                 # 웹 화면에서 실행하고 진행 상황 보기
 """
 from __future__ import annotations
 
@@ -89,6 +90,13 @@ def cmd_download(args, cfg, passed=None) -> None:
     print(f"다운로드 완료 {n}편 → {args.out}")
 
 
+def cmd_ui(args, cfg) -> None:
+    from .ui import App, serve
+
+    app = App(args.data, args.out, args.profile, args.channel, args.config, DEFAULT_KEYWORDS)
+    serve(app, port=args.port, open_browser=not args.no_browser)
+
+
 def cmd_run(args, cfg) -> None:
     cmd_search(args, cfg)
     passed = cmd_select(args, cfg)
@@ -111,6 +119,10 @@ def main(argv=None) -> None:
         p.add_argument("--headless", action="store_true", help="브라우저 창 숨김 (캡차가 뜨면 풀 수 없음)")
         p.add_argument("--save-raw", action="store_true", help="API 원본 응답 저장 (문제 해결용)")
     sub.add_parser("select", help="수집한 영상 선별")
+    p = sub.add_parser("ui", help="웹 화면으로 실행·진행 상황 보기")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--no-browser", action="store_true", help="브라우저를 자동으로 열지 않음")
+    p.add_argument("--out", type=Path, default=Path("downloads"))
     for name in ("download", "run"):
         p = sub.choices[name] if name in sub.choices else sub.add_parser(name, help="선별된 영상 다운로드")
         p.add_argument("--top", type=int, default=None, help="통과한 영상 중 상위 몇 편을 받을지 (기본 20)")
@@ -119,7 +131,7 @@ def main(argv=None) -> None:
 
     args = ap.parse_args(argv)
     cfg = _load_config(args.config)
-    {"login": cmd_login, "search": cmd_search, "select": cmd_select,
+    {"login": cmd_login, "search": cmd_search, "select": cmd_select, "ui": cmd_ui,
      "download": cmd_download, "run": cmd_run}[args.cmd](args, cfg)
 
 
