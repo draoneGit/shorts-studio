@@ -1,5 +1,3 @@
-import sys
-import types
 from pathlib import Path
 
 from douyin_collector import download as dl
@@ -17,23 +15,13 @@ def test_center_text_rules_from_dict():
     assert r.band_top == 0.25 and r.enabled
 
 
-class FakeYDL:
-    """yt-dlp 대신 빈 파일을 만들어 주는 가짜."""
-    def __init__(self, opts):
-        self.out = Path(opts["outtmpl"]).parent
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-    def extract_info(self, url, download=True):
-        vid = url.rsplit("/", 1)[1]
-        fp = self.out / f"u_{vid}.mp4"
+class FakeFetcher:
+    """도우인 대신 작은 파일을 만들어 주는 가짜."""
+    def fetch(self, v, out):
+        fp = out / f"u_{v.aweme_id}.mp4"
         fp.write_bytes(b"x")
-        (self.out / f"u_{vid}.info.json").write_text("{}")
-        return {"requested_downloads": [{"filepath": str(fp)}]}
+        (out / f"u_{v.aweme_id}.info.json").write_text("{}")
+        return fp
 
 
 class FakeChecker:
@@ -43,9 +31,8 @@ class FakeChecker:
 
 
 def test_download_skips_center_subtitles_until_want(tmp_path, monkeypatch):
-    monkeypatch.setitem(sys.modules, "yt_dlp", types.SimpleNamespace(YoutubeDL=FakeYDL))
     vids = [Video(aweme_id=str(i), url=f"https://www.douyin.com/video/{i}", title=f"t{i}") for i in range(1, 7)]
-    n = dl.download(vids, tmp_path, None, want=3, sleep=0, checker=FakeChecker(), log=lambda *_: None)
+    n = dl.download(vids, tmp_path, 3, FakeFetcher(), checker=FakeChecker(), log=lambda *_: None)
     assert n == 3
     kept = sorted(p.name for p in tmp_path.glob("*.mp4"))
     assert kept == ["u_2.mp4", "u_4.mp4", "u_5.mp4"]          # 1, 3 은 제외, 6 은 받을 필요 없음
@@ -53,3 +40,28 @@ def test_download_skips_center_subtitles_until_want(tmp_path, monkeypatch):
     assert rejected == ["u_1.info.json", "u_1.mp4", "u_3.info.json", "u_3.mp4"]
     log = (tmp_path / "download_log.csv").read_text(encoding="utf-8-sig")
     assert log.count("rejected_center_subtitle") == 2 and log.count(",ok,") == 3
+
+    # 두 번째 실행: 받았거나 제외한 영상(1~5)은 건너뛰고 6 만 받는다
+    n2 = dl.download(vids, tmp_path, 3, FakeFetcher(), checker=FakeChecker(), log=lambda *_: None)
+    assert n2 == 1
+    assert (tmp_path / "archive.txt").read_text().split("\n")[:2] == ["douyin 1", "douyin 2"]
+
+
+def test_video_urls_from_detail_prefers_high_bitrate_and_skips_watermark_last():
+    detail = {"video": {
+        "bit_rate": [{"bit_rate": 100, "play_addr": {"url_list": ["https://a/low"]}},
+                     {"bit_rate": 900, "play_addr": {"url_list": ["//a/high"]}}],
+        "play_addr": {"url_list": ["https://a/play", "https://a/low"]},
+        "download_addr": {"url_list": ["https://a/wm"]},
+    }}
+    assert dl.video_urls_from_detail(detail) == ["https://a/high", "https://a/low", "https://a/play", "https://a/wm"]
+    assert dl.video_urls_from_detail({}) == []
+
+
+def test_archive_reads_old_ytdlp_format(tmp_path):
+    p = tmp_path / "archive.txt"
+    p.write_text("douyin 111\ndouyin 222\n")
+    a = dl.Archive(p)
+    assert "111" in a and "333" not in a
+    a.add("333")
+    assert "333" in dl.Archive(p)

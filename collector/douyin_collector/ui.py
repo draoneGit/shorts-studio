@@ -235,7 +235,7 @@ class App:
 
         only 가 있으면 점수와 상관없이 그 영상들만 (사용자가 화면에서 고른 것) 받는다.
         """
-        from .download import download
+        from .download import Archive, download, make_fetcher
 
         self._set_stage("download")
         cfg = self.load_config()
@@ -245,7 +245,9 @@ class App:
             targets = [j.video for j in judged if j.video.aweme_id in chosen]
             self.log(f"고른 영상 {len(targets)}편을 받습니다.")
         else:
-            targets = [j.video for j in judged if j.passed and j.video.aweme_id not in attempted]
+            done = Archive(self.out / "archive.txt")  # 이미 받았거나 제외한 영상은 다시 시도하지 않음
+            targets = [j.video for j in judged
+                       if j.passed and j.video.aweme_id not in attempted and j.video.aweme_id not in done]
         if not targets:
             self.log("새로 받을 후보가 없습니다.")
             return 0
@@ -260,14 +262,14 @@ class App:
             self._dl_base = base
             if not self.dl["want"]:
                 self.dl["want"] = need
-        cookiefile = browser.export_cookies(self.profile, self.data / "cookies.txt", self.channel)
-
         def on_event(kind, value):
             if kind == "download":
                 attempted.add(value["aweme_id"])
             self.on_event(kind, value)
 
-        n = download(targets, self.out, cookiefile, want=need, checker=checker, log=self.log, on_event=on_event)
+        self.log("로그인된 Edge 창으로 영상 페이지를 열어 내려받습니다.")
+        with make_fetcher(cfg, self.profile, self.channel, self.data, log=self.log, on_event=self.on_event) as fetcher:
+            n = download(targets, self.out, need, fetcher, checker=checker, log=self.log, on_event=on_event)
         self.log(f"이번 라운드 다운로드 {n}편 → {self.out}")
         return n
 

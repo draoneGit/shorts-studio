@@ -68,7 +68,7 @@ def cmd_select(args, cfg) -> list:
 
 
 def cmd_download(args, cfg, passed=None) -> None:
-    from .download import download
+    from .download import download, make_fetcher
 
     if passed is None:
         passed = cmd_select(args, cfg)
@@ -85,8 +85,8 @@ def cmd_download(args, cfg, passed=None) -> None:
             checker = CenterTextChecker(ct_rules)
         except ImportError:
             print("[경고] rapidocr 가 없어 중앙 자막 검사를 건너뜁니다:  python -m pip install -r requirements.txt")
-    cookiefile = browser.export_cookies(args.profile, args.data / "cookies.txt", args.channel)
-    n = download(targets, args.out, cookiefile, want=top, sleep=args.sleep, checker=checker)
+    with make_fetcher(cfg, args.profile, args.channel, args.data, sleep=args.sleep) as fetcher:
+        n = download(targets, args.out, top, fetcher, checker=checker)
     print(f"다운로드 완료 {n}편 → {args.out}")
 
 

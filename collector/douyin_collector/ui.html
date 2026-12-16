@@ -49,6 +49,8 @@
   .panel { display: none; } .panel.on { display: block; }
   table { width: 100%; border-collapse: collapse; }
   th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding: 6px 8px; position: sticky; top: 58px; background: #fff; }
+  .tablewrap.scroll { max-height: 70vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .tablewrap.scroll th { top: 0; z-index: 1; }
   td { border-bottom: 1px solid #f1f2f4; padding: 8px; vertical-align: top; }
   td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   tr.fail td { color: var(--muted); }
@@ -123,10 +125,10 @@
         <label style="margin:0"><input type="checkbox" id="onlypass" checked> 70점 이상만 보기</label>
         <span class="sub">왼쪽 칸에 체크해 골라 받을 수 있습니다 (70점 미만도 가능). 비주얼(0~20)·편집(0~10)은 직접 매기면 점수에 바로 반영되고, 비워 두면 절반으로 계산합니다.</span>
       </div>
-      <table>
+      <div class="tablewrap" id="candwrap"><table>
         <thead><tr><th><input type="checkbox" id="selall" title="보이는 영상 모두 선택"></th><th></th><th>영상</th><th>길이</th><th>좋아요</th><th>저장</th><th>점수</th><th>비주얼 / 편집</th><th>상태</th></tr></thead>
         <tbody id="cand"></tbody>
-      </table>
+      </table></div>
     </div>
     <div class="panel" id="p-dl"><div class="grid" id="dl"></div></div>
     <div class="panel" id="p-rej">
@@ -241,6 +243,7 @@ async function loadLists() {
   $("c-cand").textContent = `${passed.length}/${cands.length}`;
   const show = $("onlypass").checked ? passed : cands;
   shown = show.slice(0, 300);
+  $("candwrap").classList.toggle("scroll", shown.length > 20);  // 20개가 넘으면 목록 안에서 스크롤
   $("cand").innerHTML = show.length ? show.slice(0, 300).map(candRow).join("") : `<tr><td colspan="9" class="empty">아직 후보가 없습니다. ‘전체 실행’을 눌러 시작하세요.</td></tr>`;
   document.querySelectorAll(".manual input").forEach((inp) => inp.onchange = saveManual);
   document.querySelectorAll(".pick").forEach((cb) => cb.onchange = () => {
