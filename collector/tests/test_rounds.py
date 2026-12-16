@@ -45,3 +45,42 @@ def test_run_until_enough_stops_when_full_and_resumes(tmp_path, monkeypatch):
     a._run_until_enough()
     a._run_until_enough()
     assert searched == [["a", "b"], ["c", "d"]]
+
+
+def test_pause_resume_and_stop(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    a = _app(tmp_path)
+    progressed = []
+
+    def fake_search(kws):
+        for k in kws:
+            a.checkpoint()
+            progressed.append(k)
+            time.sleep(0.05)
+
+    monkeypatch.setattr(a, "_search", fake_search)
+    monkeypatch.setattr(a, "_select", lambda: None)
+    monkeypatch.setattr(a, "_download_round", lambda need, att, base=0: 0)
+    a.profile.mkdir()
+    assert a.start("all", None, None) is None
+    time.sleep(0.12)
+    a.pause()
+    time.sleep(0.2)
+    n = len(progressed)
+    assert a.state(0)["paused"] is True
+    time.sleep(0.4)
+    assert len(progressed) == n            # 일시정지 동안은 진행 안 함
+    a.resume()
+    time.sleep(0.15)
+    assert len(progressed) > n             # 다시 시작하면 이어서 진행
+    a.stop()
+    for _ in range(50):
+        if not a.state(0)["running"]:
+            break
+        time.sleep(0.05)
+    s = a.state(0)
+    assert not s["running"] and s["stage"] == "idle" and not s["error"]
+    assert any("중지했습니다" in x["msg"] for x in s["logs"])
+    assert len(progressed) < 7

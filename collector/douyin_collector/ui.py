@@ -28,6 +28,10 @@ HTML_PATH = Path(__file__).with_name("ui.html")
 STAGES = ("idle", "login", "search", "select", "download", "done", "error")
 
 
+class Stopped(Exception):
+    """사용자가 '중지' 를 눌렀을 때."""
+
+
 class App:
     def __init__(self, data: Path, out: Path, profile: Path, channel: str | None, config: Path,
                  default_keywords: list[str]):
@@ -45,7 +49,10 @@ class App:
         self.round = {"index": 0, "total": 0}
         self._dl_base = 0  # 앞 라운드까지 확보한 편수
         self.error = ""
-        self.version = 0  # 후보·다운로드 목록이 바뀔 때마다 증가 → 화면이 다시 불러옴
+        self.version = 0
+        self.resume_event = threading.Event()  # set = 진행, clear = 일시정지
+        self.resume_event.set()
+        self.stop_requested = False  # 후보·다운로드 목록이 바뀔 때마다 증가 → 화면이 다시 불러옴
 
     # ---------- 설정 ----------
     def load_config(self) -> dict:
@@ -91,6 +98,7 @@ class App:
         with self.lock:
             return {
                 "stage": self.stage, "running": self.running, "captcha": self.captcha,
+                "paused": self.running and not self.resume_event.is_set(),
                 "login_waiting": self.login_event is not None,
                 "logged_in": self.profile.exists(),
                 "search": dict(self.search), "download": dict(self.dl), "round": dict(self.round), "error": self.error,
@@ -106,6 +114,8 @@ class App:
                 return "이미 작업이 진행 중입니다."
             self.running = True
             self.error = ""
+            self.stop_requested = False
+            self.resume_event.set()
         if action == "download_selected" and not ids:
             with self.lock:
                 self.running = False
@@ -113,6 +123,32 @@ class App:
         self.save_settings(keywords, top)
         threading.Thread(target=self._run, args=(action, ids), daemon=True).start()
         return None
+
+    # ---------- 일시정지 / 다시 시작 / 중지 ----------
+    def pause(self) -> None:
+        if self.running and self.resume_event.is_set():
+            self.resume_event.clear()
+            self.log("일시정지했습니다. 지금 하던 검색어 스크롤이나 영상 하나가 끝나면 멈춥니다.")
+
+    def resume(self) -> None:
+        if not self.resume_event.is_set():
+            self.resume_event.set()
+            self.log("다시 시작합니다.")
+
+    def stop(self) -> None:
+        if self.running:
+            self.stop_requested = True
+            self.resume_event.set()
+            self.log("중지 요청을 받았습니다. 지금 하던 단계가 끝나면 멈춥니다.")
+
+    def checkpoint(self) -> None:
+        """작업 중간중간 불린다. 일시정지면 풀릴 때까지 기다리고, 중지면 Stopped 를 던진다."""
+        if self.stop_requested:
+            raise Stopped()
+        while not self.resume_event.wait(0.5):
+            pass
+        if self.stop_requested:
+            raise Stopped()
 
     def _set_stage(self, stage: str) -> None:
         with self.lock:
@@ -144,6 +180,9 @@ class App:
                     self._download_round(len(ids), set(), only=ids)
             self._set_stage("done")
             self.log("작업이 끝났습니다.")
+        except Stopped:
+            self._set_stage("idle")
+            self.log("중지했습니다. 지금까지 모은 후보와 받은 영상은 그대로 남아 있습니다.")
         except Exception as e:  # noqa: BLE001 - 화면에 오류를 보여 주기 위해
             self.log("오류: " + str(e).splitlines()[0][:300])
             print(traceback.format_exc(), flush=True)
@@ -176,6 +215,7 @@ class App:
             self._dl_base = 0
             self.dl.update(accepted=0, want=want, current="")
         for i, batch in enumerate(rounds, 1):
+            self.checkpoint()
             with self.lock:
                 self.round.update(index=i, total=len(rounds))
             self.log(f"===== 라운드 {i}/{len(rounds)}: {', '.join(batch)} (확보 {got}/{want}편) =====")
@@ -207,12 +247,21 @@ class App:
 
     def _search(self, kws: list[str]) -> None:
         self._set_stage("search")
-        found = browser.search(kws, self.profile, channel=self.channel, log=self.log, on_event=self.on_event)
+        try:
+            found = browser.search(kws, self.profile, channel=self.channel, log=self.log, on_event=self.on_event,
+                                   checkpoint=self.checkpoint)
+        except Stopped as e:  # 중지해도 그때까지 찾은 영상은 저장
+            self._save_found(getattr(e, "partial", []))
+            raise
+        collected, added = self._save_found(found)
+        self.log(f"검색 완료: 이번에 {len(found)}개 확인, 새 영상 {added}개, 누적 {len(collected)}개")
+
+    def _save_found(self, found):
         path = self.data / "collected.jsonl"
         collected = store.load_collected(path)
         added = store.merge(collected, found)
         store.save_collected(path, collected)
-        self.log(f"검색 완료: 이번에 {len(found)}개 확인, 새 영상 {added}개, 누적 {len(collected)}개")
+        return collected, added
 
     def ranked(self):
         collected = store.load_collected(self.data / "collected.jsonl")
@@ -235,7 +284,7 @@ class App:
 
         only 가 있으면 점수와 상관없이 그 영상들만 (사용자가 화면에서 고른 것) 받는다.
         """
-        from .download import download
+        from .download import Archive, download, make_fetcher
 
         self._set_stage("download")
         cfg = self.load_config()
@@ -245,7 +294,9 @@ class App:
             targets = [j.video for j in judged if j.video.aweme_id in chosen]
             self.log(f"고른 영상 {len(targets)}편을 받습니다.")
         else:
-            targets = [j.video for j in judged if j.passed and j.video.aweme_id not in attempted]
+            done = Archive(self.out / "archive.txt")  # 이미 받았거나 제외한 영상은 다시 시도하지 않음
+            targets = [j.video for j in judged
+                       if j.passed and j.video.aweme_id not in attempted and j.video.aweme_id not in done]
         if not targets:
             self.log("새로 받을 후보가 없습니다.")
             return 0
@@ -260,14 +311,15 @@ class App:
             self._dl_base = base
             if not self.dl["want"]:
                 self.dl["want"] = need
-        cookiefile = browser.export_cookies(self.profile, self.data / "cookies.txt", self.channel)
-
         def on_event(kind, value):
             if kind == "download":
                 attempted.add(value["aweme_id"])
             self.on_event(kind, value)
 
-        n = download(targets, self.out, cookiefile, want=need, checker=checker, log=self.log, on_event=on_event)
+        self.log("로그인된 Edge 창으로 영상 페이지를 열어 내려받습니다.")
+        with make_fetcher(cfg, self.profile, self.channel, self.data, log=self.log, on_event=self.on_event) as fetcher:
+            n = download(targets, self.out, need, fetcher, checker=checker, log=self.log, on_event=on_event,
+                         checkpoint=self.checkpoint)
         self.log(f"이번 라운드 다운로드 {n}편 → {self.out}")
         return n
 
@@ -404,6 +456,9 @@ def make_handler(app: App):
                 ids = [str(x) for x in b.get("ids") or []]
                 err = app.start(b.get("action", "all"), kws or None, top, ids or None)
                 self._json({"ok": err is None, "error": err})
+            elif u.path in ("/api/pause", "/api/resume", "/api/stop"):
+                getattr(app, u.path.rsplit("/", 1)[1])()
+                self._json({"ok": True})
             elif u.path == "/api/login_done":
                 app.login_done()
                 self._json({"ok": True})

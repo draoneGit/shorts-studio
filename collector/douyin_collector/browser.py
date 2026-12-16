@@ -110,16 +110,29 @@ def search(
     raw_dir: Path | None = None,
     log=print,
     on_event=None,
+    checkpoint=None,
 ) -> list[Video]:
     """on_event(kind, value): 'keyword'(검색어, 순번), 'found'(개수), 'captcha'(True/False) 를 알린다."""
     from playwright.sync_api import sync_playwright
 
     found: dict[str, Video] = {}
+
+    def _cp(batch: dict) -> None:
+        """checkpoint 가 중지 예외를 던지면, 그때까지 찾은 영상을 예외에 실어 보낸다."""
+        if not checkpoint:
+            return
+        try:
+            checkpoint()
+        except Exception as e:
+            e.partial = list({**batch, **found}.values())  # type: ignore[attr-defined]
+            raise
+
     with sync_playwright() as pw:
         ctx = _launch(pw, profile, headless=headless, channel=channel)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
 
         for kw in keywords:
+            _cp({})  # 일시정지면 여기서 기다리고, 중지면 예외로 빠져나감
             batch: dict[str, Video] = {}
 
             def on_response(resp, kw=kw, batch=batch):
@@ -148,6 +161,7 @@ def search(
             idle = 0
             ok = _wait_captcha(page, headless, log, on_event=on_event)
             for _ in range(max_scrolls if ok else 0):
+                _cp(batch)
                 if len(batch) >= max_per_keyword:
                     break
                 before = len(batch)
