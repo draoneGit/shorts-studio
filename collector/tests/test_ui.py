@@ -12,7 +12,7 @@ def _app(tmp_path):
     data = tmp_path / "data"
     vids = videos_from_response({"data": [{"aweme_id": "1", "desc": "5分钟 芝士吐司 鸡蛋 牛奶",
                                            "statistics": {"digg_count": 9000},
-                                           "video": {"duration": 30000, "width": 720, "height": 1280}}]}, "kw")
+                                           "video": {"duration": 45000, "width": 720, "height": 1280}}]}, "kw")
     coll = {}
     store.merge(coll, vids)
     store.save_collected(data / "collected.jsonl", coll)
@@ -42,7 +42,7 @@ def test_ui_endpoints(tmp_path):
         assert st == 200 and "수집기".encode() in body
         state = json.loads(_get(base + "/api/state?since=0")[1])
         assert state["stage"] == "idle" and state["logged_in"] is False
-        assert state["settings"] == {"keywords": ["kw"], "top": 20}
+        assert state["settings"]["top"] == 20 and len(state["settings"]["keywords"]) >= 30
 
         cands = json.loads(_get(base + "/api/candidates")[1])
         assert cands[0]["id"] == "1" and "재료" in cands[0]["parts"]

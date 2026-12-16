@@ -1,13 +1,8 @@
 {
-  "keywords": [
-    "儿童早餐",
-    "宝宝早餐",
-    "小学生早餐",
-    "5分钟早餐",
-    "快手早餐"
-  ],
   "rules": {
-    "max_duration_s": 90,
+    "min_duration_s": 40,
+    "max_duration_s": 180,
+    "min_likes": 500,
     "min_resolution": 720,
     "require_vertical": true,
     "pass_score": 70,
@@ -20,5 +15,6 @@
     "samples": 6,
     "min_chars": 4,
     "min_frames": 2
-  }
+  },
+  "round_size": 6
 }

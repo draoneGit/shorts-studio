@@ -71,14 +71,18 @@ def one(**kw):
 def test_hard_filters():
     r = Rules()
     assert hard_filter(one(), r) == []
-    assert hard_filter(one(dur_ms=95000), r)
+    assert hard_filter(one(dur_ms=95000), r) == []      # 3분 미만은 통과
+    assert hard_filter(one(dur_ms=180000), r)           # 3분은 제외
+    assert hard_filter(one(dur_ms=39000), r)            # 40초 미만 제외
+    assert hard_filter(one(likes=499), r)               # 좋아요 500 미만 제외
+    assert hard_filter(one(likes=500), r) == []
     assert hard_filter(one(w=1920, h=1080), r)
     assert hard_filter(one(w=540, h=960), r)          # 720p 미만
     assert hard_filter(one(desc="小米辣炒蛋"), r)
     assert hard_filter(one(desc="宝宝早餐 不辣 鸡蛋"), r) == []   # '안 맵다'는 통과
     assert hard_filter(one(desc="早餐 加点料酒"), r)
     assert hard_filter(one(desc="早餐 购物车同款"), r)
-    j = judge(one(dur_ms=95000), r)
+    j = judge(one(dur_ms=200000), r)
     assert not j.passed and j.score == 0
 
 

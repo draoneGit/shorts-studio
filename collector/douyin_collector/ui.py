@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import browser, store
+from . import browser, keywords, store
 from .scoring import Rules, rank
 from .subtitle import CenterTextChecker, CenterTextRules
 
@@ -42,6 +42,8 @@ class App:
         self.login_event: threading.Event | None = None
         self.search = {"keyword": "", "index": 0, "total": 0, "found": 0}
         self.dl = {"accepted": 0, "want": 0, "current": ""}
+        self.round = {"index": 0, "total": 0}
+        self._dl_base = 0  # 앞 라운드까지 확보한 편수
         self.error = ""
         self.version = 0  # 후보·다운로드 목록이 바뀔 때마다 증가 → 화면이 다시 불러옴
 
@@ -61,8 +63,9 @@ class App:
 
     def settings(self) -> dict:
         cfg = self.load_config()
-        return {"keywords": cfg.get("keywords") or self.default_keywords,
-                "top": Rules.from_dict(cfg.get("rules", {})).top_n}
+        return {"keywords": keywords.effective(cfg.get("keywords")),
+                "top": Rules.from_dict(cfg.get("rules", {})).top_n,
+                "round_size": int(cfg.get("round_size", 6))}
 
     # ---------- 진행 상태 ----------
     def log(self, msg: str) -> None:
@@ -81,7 +84,7 @@ class App:
             elif kind == "found":
                 self.search["found"] = value
             elif kind == "download":
-                self.dl.update(accepted=value["accepted"], want=value["want"], current=value.get("title", ""))
+                self.dl.update(accepted=self._dl_base + value["accepted"], current=value.get("title", ""))
                 self.version += 1
 
     def state(self, since: int) -> dict:
@@ -90,7 +93,7 @@ class App:
                 "stage": self.stage, "running": self.running, "captcha": self.captcha,
                 "login_waiting": self.login_event is not None,
                 "logged_in": self.profile.exists(),
-                "search": dict(self.search), "download": dict(self.dl), "error": self.error,
+                "search": dict(self.search), "download": dict(self.dl), "round": dict(self.round), "error": self.error,
                 "version": self.version, "settings": self.settings(),
                 "logs": [x for x in self.logs if x["seq"] > since], "last_seq": self.seq,
             }
@@ -118,12 +121,18 @@ class App:
             else:
                 if not self.profile.exists():
                     self._login()
-                if action in ("all", "search"):
-                    self._search()
-                if action in ("all", "search", "select"):
+                if action == "all":
+                    self._run_until_enough()
+                elif action == "search":
+                    self._search(self._next_rounds()[0])
                     self._select()
-                if action in ("all", "download"):
-                    self._download()
+                elif action == "select":
+                    self._select()
+                elif action == "download":
+                    top = self.settings()["top"]
+                    with self.lock:
+                        self.dl.update(accepted=0, want=top, current="")
+                    self._download_round(top, set())
             self._set_stage("done")
             self.log("작업이 끝났습니다.")
         except Exception as e:  # noqa: BLE001 - 화면에 오류를 보여 주기 위해
@@ -137,6 +146,40 @@ class App:
                 self.running = False
                 self.captcha = False
                 self.login_event = None
+
+    @property
+    def _kw_state(self) -> Path:
+        return self.data / "keyword_state.json"
+
+    def _next_rounds(self) -> list[list[str]]:
+        st = self.settings()
+        return keywords.rounds(st["keywords"], st["round_size"], keywords.load_start(self._kw_state))
+
+    def _run_until_enough(self) -> None:
+        """목표 편수가 모일 때까지 검색어 묶음을 바꿔 가며 검색 → 선별 → 다운로드를 반복."""
+        st = self.settings()
+        want = st["top"]
+        rounds = self._next_rounds()
+        start = keywords.load_start(self._kw_state)
+        got = 0
+        attempted: set[str] = set()
+        with self.lock:
+            self._dl_base = 0
+            self.dl.update(accepted=0, want=want, current="")
+        for i, batch in enumerate(rounds, 1):
+            with self.lock:
+                self.round.update(index=i, total=len(rounds))
+            self.log(f"===== 라운드 {i}/{len(rounds)}: {', '.join(batch)} (확보 {got}/{want}편) =====")
+            self._search(batch)
+            # 다음 실행은 이번에 검색하지 않은 검색어부터
+            keywords.save_start(self._kw_state, start + st["round_size"] * i)
+            self._select()
+            got += self._download_round(want - got, attempted, base=got)
+            if got >= want:
+                self.log(f"목표 {want}편을 모두 확보했습니다.")
+                return
+            self.log(f"아직 {want - got}편 모자라서 다음 검색어로 계속 찾습니다.")
+        self.log(f"검색어를 한 바퀴 다 돌았지만 {got}/{want}편만 확보했습니다. 검색어를 더 넣거나 다시 실행하세요.")
 
     def _login(self) -> None:
         self._set_stage("login")
@@ -153,9 +196,8 @@ class App:
         if ev:
             ev.set()
 
-    def _search(self) -> None:
+    def _search(self, kws: list[str]) -> None:
         self._set_stage("search")
-        kws = self.settings()["keywords"]
         found = browser.search(kws, self.profile, channel=self.channel, log=self.log, on_event=self.on_event)
         path = self.data / "collected.jsonl"
         collected = store.load_collected(path)
@@ -178,17 +220,17 @@ class App:
         n = sum(j.passed for j in judged)
         self.log(f"선별 완료: {len(judged)}개 중 {n}개가 70점 이상")
 
-    def _download(self) -> None:
+    def _download_round(self, need: int, attempted: set[str], base: int = 0) -> int:
+        """70점 이상 후보 중 아직 시도하지 않은 것을 need 편이 모일 때까지 받는다."""
         from .download import download
 
         self._set_stage("download")
         cfg = self.load_config()
-        top = Rules.from_dict(cfg.get("rules", {})).top_n
         judged, _ = self.ranked()
-        targets = [j.video for j in judged if j.passed]
+        targets = [j.video for j in judged if j.passed and j.video.aweme_id not in attempted]
         if not targets:
-            self.log("다운로드할 영상이 없습니다.")
-            return
+            self.log("새로 받을 후보가 없습니다.")
+            return 0
         checker = None
         ct = CenterTextRules.from_dict(cfg.get("center_text", {}))
         if ct.enabled:
@@ -197,10 +239,19 @@ class App:
             except ImportError:
                 self.log("[경고] rapidocr 가 없어 중앙 자막 검사를 건너뜁니다.")
         with self.lock:
-            self.dl.update(accepted=0, want=top, current="")
+            self._dl_base = base
+            if not self.dl["want"]:
+                self.dl["want"] = need
         cookiefile = browser.export_cookies(self.profile, self.data / "cookies.txt", self.channel)
-        n = download(targets, self.out, cookiefile, want=top, checker=checker, log=self.log, on_event=self.on_event)
-        self.log(f"다운로드 완료: {n}편 → {self.out}")
+
+        def on_event(kind, value):
+            if kind == "download":
+                attempted.add(value["aweme_id"])
+            self.on_event(kind, value)
+
+        n = download(targets, self.out, cookiefile, want=need, checker=checker, log=self.log, on_event=on_event)
+        self.log(f"이번 라운드 다운로드 {n}편 → {self.out}")
+        return n
 
     # ---------- 목록 ----------
     def candidates(self) -> list[dict]:
