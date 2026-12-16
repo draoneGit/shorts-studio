@@ -44,11 +44,46 @@ def login(profile: Path, channel: str | None = None) -> None:
     print(f"로그인 정보 저장됨: {profile}")
 
 
-def _looks_blocked(page) -> bool:
-    try:
-        return bool(page.query_selector("#captcha_container, iframe[src*='captcha'], .captcha_verify_container"))
-    except Exception:  # noqa: BLE001
+CAPTCHA_SELECTORS = ("#captcha_container", ".captcha_verify_container", "iframe[src*='captcha']",
+                     "iframe[src*='verify']")
+
+
+def _captcha_visible(page) -> bool:
+    """캡차가 '실제로 화면에 보일 때만' True.
+
+    도우인 페이지에는 숨겨진 캡차 틀이 늘 들어 있어서, 요소가 있는지만 보면 잘못 감지한다.
+    """
+    for sel in CAPTCHA_SELECTORS:
+        try:
+            for el in page.query_selector_all(sel):
+                if not el.is_visible():
+                    continue
+                box = el.bounding_box()
+                if box and box["width"] >= 150 and box["height"] >= 150:
+                    return True
+        except Exception:  # noqa: BLE001 - 페이지 이동 중 등
+            continue
+    return False
+
+
+def _wait_captcha(page, headless: bool, log, timeout_s: int = 180) -> bool:
+    """캡차가 보이면 사람이 풀 때까지 기다린다 (Enter 필요 없음). 풀렸으면 True."""
+    if not _captcha_visible(page):
+        return True
+    if headless:
+        log("  인증(캡차) 화면이 떠서 이 검색어는 건너뜁니다. --headless 없이 다시 실행하세요.")
         return False
+    log(f"  인증(캡차) 화면이 떴습니다. 브라우저 창에서 풀어 주세요. 최대 {timeout_s}초 기다립니다.")
+    waited = 0
+    while waited < timeout_s:
+        page.wait_for_timeout(2000)
+        waited += 2
+        if not _captcha_visible(page):
+            log("  인증이 풀려서 계속합니다.")
+            page.wait_for_timeout(1500)
+            return True
+    log("  인증이 풀리지 않아 이 검색어는 건너뜁니다.")
+    return False
 
 
 def search(
@@ -90,20 +125,17 @@ def search(
             page.goto(f"https://www.douyin.com/search/{quote(kw)}?type=video", wait_until="domcontentloaded")
             page.wait_for_timeout(4000)
 
-            if _looks_blocked(page):
-                if headless:
-                    log("  인증(캡차) 화면이 떠서 이 검색어는 건너뜁니다. --headless 없이 다시 실행하세요.")
-                else:
-                    input("  인증(캡차) 화면이 떴습니다. 브라우저에서 풀고 Enter 를 누르세요... ")
-
             idle = 0
-            for _ in range(max_scrolls):
+            ok = _wait_captcha(page, headless, log)
+            for _ in range(max_scrolls if ok else 0):
                 if len(batch) >= max_per_keyword:
                     break
                 before = len(batch)
                 page.mouse.wheel(0, random.randint(1800, 2600))
                 page.wait_for_timeout(random.randint(1800, 3200))
                 idle = idle + 1 if len(batch) == before else 0
+                if idle and not _wait_captcha(page, headless, log):  # 스크롤 도중 캡차가 뜬 경우
+                    break
                 if idle >= 3:  # 세 번 연속 새 결과가 없으면 끝
                     break
 
