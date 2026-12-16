@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import browser, store
 from .scoring import Rules, rank
+from .subtitle import CenterTextChecker, CenterTextRules
 
 DEFAULT_KEYWORDS = ["儿童早餐", "宝宝早餐", "小学生早餐", "5分钟早餐", "快手早餐"]
 
@@ -71,13 +72,21 @@ def cmd_download(args, cfg, passed=None) -> None:
     if passed is None:
         passed = cmd_select(args, cfg)
     top = args.top or Rules.from_dict(cfg.get("rules", {})).top_n
-    targets = [j.video for j in passed[:top]]
+    # 중앙 자막으로 빠지는 영상이 있으니 통과한 후보 전체를 순서대로 넘기고, top 편이 모이면 멈춘다
+    targets = [j.video for j in passed]
     if not targets:
         print("다운로드할 영상이 없습니다.")
         return
+    checker = None
+    ct_rules = CenterTextRules.from_dict(cfg.get("center_text", {}))
+    if ct_rules.enabled:
+        try:
+            checker = CenterTextChecker(ct_rules)
+        except ImportError:
+            print("[경고] rapidocr 가 없어 중앙 자막 검사를 건너뜁니다:  python -m pip install -r requirements.txt")
     cookiefile = browser.export_cookies(args.profile, args.data / "cookies.txt", args.channel)
-    n = download(targets, args.out, cookiefile, sleep=args.sleep)
-    print(f"다운로드 완료 {n}개 → {args.out}")
+    n = download(targets, args.out, cookiefile, want=top, sleep=args.sleep, checker=checker)
+    print(f"다운로드 완료 {n}편 → {args.out}")
 
 
 def cmd_run(args, cfg) -> None:

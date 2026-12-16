@@ -22,8 +22,8 @@ set PY=python
 )
 
 rem 패키지가 없을 때만 설치 (pip.exe 대신 python -m pip 사용)
-%PY% -c "import playwright, yt_dlp" >nul 2>&1 || (
-  echo [설치] playwright, yt-dlp 설치 중...
+%PY% -c "import playwright, yt_dlp, rapidocr, cv2" >nul 2>&1 || (
+  echo [설치] 필요한 패키지 설치 중... - 처음 한 번, 몇 분 걸릴 수 있음
   %PY% -m pip install -r requirements.txt || goto :fail
 )
 

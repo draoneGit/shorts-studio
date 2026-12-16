@@ -1,2 +1,5 @@
 playwright>=1.48
 yt-dlp>=2026.12.12
+rapidocr>=3.10
+onnxruntime>=1.20
+opencv-python>=4.10
