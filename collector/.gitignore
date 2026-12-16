@@ -3,3 +3,5 @@ data/
 downloads/
 config.json
 __pycache__/
+.installed_requirements.txt
+run.bat.new
