@@ -1,0 +1,363 @@
+"""웹 화면으로 수집기를 실행하고 진행 과정을 본다.
+
+    python -m douyin_collector --channel msedge ui
+
+내 PC 에서만 열리는 작은 웹 서버(127.0.0.1)를 띄우고 기본 브라우저로 화면을 연다.
+추가 패키지 없이 파이썬 표준 라이브러리만 쓴다.
+"""
+from __future__ import annotations
+
+import collections
+import csv
+import json
+import mimetypes
+import threading
+import time
+import traceback
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+from . import browser, store
+from .scoring import Rules, rank
+from .subtitle import CenterTextChecker, CenterTextRules
+
+HTML_PATH = Path(__file__).with_name("ui.html")
+STAGES = ("idle", "login", "search", "select", "download", "done", "error")
+
+
+class App:
+    def __init__(self, data: Path, out: Path, profile: Path, channel: str | None, config: Path,
+                 default_keywords: list[str]):
+        self.data, self.out, self.profile, self.channel, self.config = data, out, profile, channel, config
+        self.default_keywords = default_keywords
+        self.lock = threading.Lock()
+        self.logs: collections.deque = collections.deque(maxlen=1000)
+        self.seq = 0
+        self.stage = "idle"
+        self.running = False
+        self.captcha = False
+        self.login_event: threading.Event | None = None
+        self.search = {"keyword": "", "index": 0, "total": 0, "found": 0}
+        self.dl = {"accepted": 0, "want": 0, "current": ""}
+        self.error = ""
+        self.version = 0  # 후보·다운로드 목록이 바뀔 때마다 증가 → 화면이 다시 불러옴
+
+    # ---------- 설정 ----------
+    def load_config(self) -> dict:
+        if self.config.exists():
+            return json.loads(self.config.read_text(encoding="utf-8"))
+        return {}
+
+    def save_settings(self, keywords: list[str] | None, top: int | None) -> None:
+        cfg = self.load_config()
+        if keywords:
+            cfg["keywords"] = keywords
+        if top:
+            cfg.setdefault("rules", {})["top_n"] = top
+        self.config.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    def settings(self) -> dict:
+        cfg = self.load_config()
+        return {"keywords": cfg.get("keywords") or self.default_keywords,
+                "top": Rules.from_dict(cfg.get("rules", {})).top_n}
+
+    # ---------- 진행 상태 ----------
+    def log(self, msg: str) -> None:
+        print(msg, flush=True)
+        with self.lock:
+            self.seq += 1
+            self.logs.append({"seq": self.seq, "t": time.strftime("%H:%M:%S"), "msg": str(msg)})
+
+    def on_event(self, kind: str, value) -> None:
+        with self.lock:
+            if kind == "captcha":
+                self.captcha = bool(value)
+            elif kind == "keyword":
+                kw, i, n = value
+                self.search.update(keyword=kw, index=i, total=n, found=0)
+            elif kind == "found":
+                self.search["found"] = value
+            elif kind == "download":
+                self.dl.update(accepted=value["accepted"], want=value["want"], current=value.get("title", ""))
+                self.version += 1
+
+    def state(self, since: int) -> dict:
+        with self.lock:
+            return {
+                "stage": self.stage, "running": self.running, "captcha": self.captcha,
+                "login_waiting": self.login_event is not None,
+                "logged_in": self.profile.exists(),
+                "search": dict(self.search), "download": dict(self.dl), "error": self.error,
+                "version": self.version, "settings": self.settings(),
+                "logs": [x for x in self.logs if x["seq"] > since], "last_seq": self.seq,
+            }
+
+    # ---------- 작업 ----------
+    def start(self, action: str, keywords: list[str] | None, top: int | None) -> str | None:
+        with self.lock:
+            if self.running:
+                return "이미 작업이 진행 중입니다."
+            self.running = True
+            self.error = ""
+        self.save_settings(keywords, top)
+        threading.Thread(target=self._run, args=(action,), daemon=True).start()
+        return None
+
+    def _set_stage(self, stage: str) -> None:
+        with self.lock:
+            self.stage = stage
+            self.version += 1
+
+    def _run(self, action: str) -> None:
+        try:
+            if action == "login":
+                self._login()
+            else:
+                if not self.profile.exists():
+                    self._login()
+                if action in ("all", "search"):
+                    self._search()
+                if action in ("all", "search", "select"):
+                    self._select()
+                if action in ("all", "download"):
+                    self._download()
+            self._set_stage("done")
+            self.log("작업이 끝났습니다.")
+        except Exception as e:  # noqa: BLE001 - 화면에 오류를 보여 주기 위해
+            self.log("오류: " + str(e).splitlines()[0][:300])
+            print(traceback.format_exc(), flush=True)
+            with self.lock:
+                self.error = str(e).splitlines()[0][:300]
+            self._set_stage("error")
+        finally:
+            with self.lock:
+                self.running = False
+                self.captcha = False
+                self.login_event = None
+
+    def _login(self) -> None:
+        self._set_stage("login")
+        ev = threading.Event()
+        with self.lock:
+            self.login_event = ev
+        browser.login(self.profile, self.channel, wait=ev.wait, log=self.log)
+        with self.lock:
+            self.login_event = None
+
+    def login_done(self) -> None:
+        with self.lock:
+            ev = self.login_event
+        if ev:
+            ev.set()
+
+    def _search(self) -> None:
+        self._set_stage("search")
+        kws = self.settings()["keywords"]
+        found = browser.search(kws, self.profile, channel=self.channel, log=self.log, on_event=self.on_event)
+        path = self.data / "collected.jsonl"
+        collected = store.load_collected(path)
+        added = store.merge(collected, found)
+        store.save_collected(path, collected)
+        self.log(f"검색 완료: 이번에 {len(found)}개 확인, 새 영상 {added}개, 누적 {len(collected)}개")
+
+    def ranked(self):
+        collected = store.load_collected(self.data / "collected.jsonl")
+        cfg = self.load_config()
+        manual = store.load_manual_scores(self.data / "manual_scores.csv")
+        return rank(list(collected.values()), Rules.from_dict(cfg.get("rules", {})), manual), manual
+
+    def _select(self) -> None:
+        self._set_stage("select")
+        judged, _ = self.ranked()
+        if not judged:
+            raise RuntimeError("수집된 영상이 없습니다. 먼저 검색을 실행하세요.")
+        store.save_candidates(self.data / "candidates.csv", judged)
+        n = sum(j.passed for j in judged)
+        self.log(f"선별 완료: {len(judged)}개 중 {n}개가 70점 이상")
+
+    def _download(self) -> None:
+        from .download import download
+
+        self._set_stage("download")
+        cfg = self.load_config()
+        top = Rules.from_dict(cfg.get("rules", {})).top_n
+        judged, _ = self.ranked()
+        targets = [j.video for j in judged if j.passed]
+        if not targets:
+            self.log("다운로드할 영상이 없습니다.")
+            return
+        checker = None
+        ct = CenterTextRules.from_dict(cfg.get("center_text", {}))
+        if ct.enabled:
+            try:
+                checker = CenterTextChecker(ct)
+            except ImportError:
+                self.log("[경고] rapidocr 가 없어 중앙 자막 검사를 건너뜁니다.")
+        with self.lock:
+            self.dl.update(accepted=0, want=top, current="")
+        cookiefile = browser.export_cookies(self.profile, self.data / "cookies.txt", self.channel)
+        n = download(targets, self.out, cookiefile, want=top, checker=checker, log=self.log, on_event=self.on_event)
+        self.log(f"다운로드 완료: {n}편 → {self.out}")
+
+    # ---------- 목록 ----------
+    def candidates(self) -> list[dict]:
+        judged, manual = self.ranked()
+        status = {r["aweme_id"]: r for r in self.download_rows()}
+        rows = []
+        for j in judged:
+            v = j.video
+            d = status.get(v.aweme_id, {})
+            rows.append({
+                "id": v.aweme_id, "url": v.url, "title": v.title, "author": v.author_name,
+                "keyword": v.keyword, "duration": v.duration_s, "likes": v.digg_count,
+                "collects": v.collect_count, "shares": v.share_count, "comments": v.comment_count,
+                "cover": v.cover_url, "score": round(j.score, 1), "passed": j.passed,
+                "parts": {k: round(x, 1) for k, x in j.parts.items()}, "reasons": j.reasons,
+                "manual": manual.get(v.aweme_id, {}), "status": d.get("status", ""),
+            })
+        return rows
+
+    def download_rows(self) -> list[dict]:
+        path = self.out / "download_log.csv"
+        if not path.exists():
+            return []
+        with path.open(encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.DictReader(f))
+        latest: dict[str, dict] = {}
+        for r in rows:  # 같은 영상은 마지막 기록만
+            latest[r.get("aweme_id", "")] = r
+        out = []
+        for r in reversed(list(latest.values())):
+            fp = r.get("file_path") or ""
+            try:
+                rel = Path(fp).resolve().relative_to(self.out.resolve()).as_posix() if fp else ""
+            except ValueError:
+                rel = ""
+            out.append(dict(r, media=rel))
+        return out
+
+    def save_manual(self, aweme_id: str, visual: str, edit: str) -> None:
+        path = self.data / "manual_scores.csv"
+        scores = store.load_manual_scores(path)
+        scores[aweme_id] = {"visual": visual, "edit": edit}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8-sig", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["aweme_id", "visual", "edit"])
+            for k, v in scores.items():
+                w.writerow([k, v.get("visual", ""), v.get("edit", "")])
+        with self.lock:
+            self.version += 1
+
+
+def make_handler(app: App):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):  # 콘솔을 요청 기록으로 채우지 않음
+            pass
+
+        def _json(self, obj, status=200):
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _body(self) -> dict:
+            n = int(self.headers.get("Content-Length") or 0)
+            return json.loads(self.rfile.read(n) or b"{}") if n else {}
+
+        def do_GET(self):  # noqa: N802
+            u = urlparse(self.path)
+            q = parse_qs(u.query)
+            try:
+                if u.path == "/":
+                    body = HTML_PATH.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif u.path == "/api/state":
+                    self._json(app.state(int((q.get("since") or ["0"])[0])))
+                elif u.path == "/api/candidates":
+                    self._json(app.candidates())
+                elif u.path == "/api/downloads":
+                    self._json(app.download_rows())
+                elif u.path.startswith("/media/"):
+                    self._media(unquote(u.path[len("/media/"):]))
+                else:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def _media(self, rel: str):
+            root = app.out.resolve()
+            p = (root / rel).resolve()
+            if root not in p.parents or not p.is_file():
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            size = p.stat().st_size
+            start, end = 0, size - 1
+            rng = self.headers.get("Range")
+            if rng and rng.startswith("bytes="):
+                a, _, b = rng[6:].partition("-")
+                start = int(a) if a else 0
+                end = min(int(b), size - 1) if b else size - 1
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Type", mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.end_headers()
+            with p.open("rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+
+        def do_POST(self):  # noqa: N802
+            u = urlparse(self.path)
+            b = self._body()
+            if u.path == "/api/run":
+                kws = [k.strip() for k in b.get("keywords") or [] if k.strip()]
+                top = int(b["top"]) if str(b.get("top") or "").isdigit() else None
+                err = app.start(b.get("action", "all"), kws or None, top)
+                self._json({"ok": err is None, "error": err})
+            elif u.path == "/api/login_done":
+                app.login_done()
+                self._json({"ok": True})
+            elif u.path == "/api/manual":
+                app.save_manual(str(b["id"]), str(b.get("visual", "")), str(b.get("edit", "")))
+                self._json({"ok": True})
+            else:
+                self.send_error(HTTPStatus.NOT_FOUND)
+
+    return Handler
+
+
+def serve(app: App, port: int = 8765, open_browser: bool = True) -> None:
+    for p in (port, *range(port + 1, port + 20), 0):
+        try:
+            httpd = ThreadingHTTPServer(("127.0.0.1", p), make_handler(app))
+            break
+        except OSError:
+            continue
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+    print(f"웹 화면: {url}  (이 창을 닫으면 수집기도 꺼집니다)", flush=True)
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass

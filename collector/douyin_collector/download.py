@@ -28,7 +28,8 @@ def _move_rejected(fp: Path, out: Path) -> Path:
 
 
 def download(videos: list[Video], out: Path, cookiefile: Path | None, want: int,
-             sleep: float = 3.0, checker=None, log=print) -> int:
+             sleep: float = 3.0, checker=None, log=print, on_event=None) -> int:
+    """on_event('download', row) 로 영상 하나 끝날 때마다 결과를 알린다."""
     try:
         import yt_dlp
     except ImportError as e:
@@ -92,6 +93,8 @@ def download(videos: list[Video], out: Path, cookiefile: Path | None, want: int,
                     log("   → 쿠키가 만료됐을 수 있습니다. 'run.bat login' 을 다시 실행하세요.")
             w.writerow(row)
             f.flush()
+            if on_event:
+                on_event("download", dict(row, accepted=ok, want=want))
     if ok < want:
         log(f"후보가 모자라 {ok}편만 확보했습니다 (중앙 자막으로 제외 {rejected}편). 검색어를 늘려 보세요.")
     elif rejected:
