@@ -22,7 +22,7 @@
   .row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
   label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
   textarea, input[type=number] { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
-  textarea { width: 260px; height: 96px; resize: vertical; }
+  textarea { width: 260px; height: 160px; resize: vertical; }
   input[type=number] { width: 80px; }
   button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 7px 14px; cursor: pointer; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
@@ -80,7 +80,7 @@
 <main>
   <section class="card">
     <div class="row">
-      <div><label>검색어 (한 줄에 하나)</label><textarea id="keywords"></textarea></div>
+      <div><label>검색어 (한 줄에 하나) <span id="kwcount"></span></label><textarea id="keywords"></textarea></div>
       <div><label>받을 영상 수</label><input id="top" type="number" min="1" max="200"></div>
       <div class="buttons">
         <button class="primary" data-action="all">▶ 전체 실행</button>
@@ -88,6 +88,7 @@
         <button data-action="select">다시 선별</button>
         <button data-action="download">다운로드만</button>
         <button data-action="login">도우인 로그인</button>
+        <div class="sub" style="flex-basis:100%">‘전체 실행’은 받을 영상 수가 모일 때까지 검색어를 몇 개씩 바꿔 가며 계속 찾습니다. 다음 실행은 지난번에 멈춘 검색어부터 이어서 합니다.</div>
       </div>
     </div>
   </section>
@@ -164,6 +165,7 @@ function render(s) {
   if (!settingsLoaded) {
     $("keywords").value = s.settings.keywords.join("\n");
     $("top").value = s.settings.top;
+    $("kwcount").textContent = `${s.settings.keywords.length}개`;
     settingsLoaded = true;
   }
   const st = $("stage");
@@ -185,7 +187,8 @@ function render(s) {
     el.classList.toggle("done", (s.stage === "done" && i > 0) || (s.running && cur > i && i > 0));
   });
   const se = s.search;
-  $("s-search").textContent = se.total ? `검색어 ${se.index}/${se.total} · ${se.keyword} · ${se.found}개` : "-";
+  const rd = s.round || {};
+  $("s-search").textContent = (rd.total ? `라운드 ${rd.index}/${rd.total} · ` : "") + (se.total ? `검색어 ${se.index}/${se.total} · ${se.keyword} · ${se.found}개` : "-");
   $("b-search").style.width = se.total ? (100 * se.index / se.total) + "%" : "0";
   const d = s.download;
   $("s-download").textContent = d.want ? `${d.accepted} / ${d.want}편 확보` : "-";

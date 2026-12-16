@@ -72,10 +72,12 @@ python -m douyin_collector run                   # 검색+선별+다운로드 �
 
 [한국 아이 취향 영상 선별 기준](https://claude.ai/artifact/E9m1aEqVksM6RNuPobrjTG) 문서(2026-12-16 확정)를 따릅니다.
 
-**하드 필터** (하나라도 걸리면 제외): 90초 초과, 가로 영상, 720p 미만,
+**하드 필터** (하나라도 걸리면 제외): 길이 40초 미만 또는 3분 이상, 좋아요 500 미만, 가로 영상, 720p 미만,
 매운맛(辣·麻辣·剁椒·小米辣·花椒·辣椒油, 단 不辣 는 통과), 광고(购物车·带货·广告), 술(料酒·啤酒·米酒).
 
-**100점 채점**, 70점 이상 통과, 점수 높은 순으로 **20편** 다운로드. 항목마다 만점 / 절반 / 0 세 단계입니다.
+**100점 채점**, 70점 이상 통과, 점수 높은 순으로 **20편** 다운로드.
+20편이 모자라면 다음 검색어 묶음(기본 6개)으로 다시 검색 → 선별 → 다운로드를 반복합니다.
+기본 검색어는 34개(`douyin_collector/keywords.py`)이고, 다음 실행은 지난번에 멈춘 검색어부터 이어서 합니다. 항목마다 만점 / 절반 / 0 세 단계입니다.
 
 | 항목 | 점수 | 자동 판단 방법 (키워드는 모두 추정) |
 |---|---|---|
@@ -98,7 +100,7 @@ python -m douyin_collector run                   # 검색+선별+다운로드 �
 ## 설정
 
 `config.example.json` 을 `config.json` 으로 복사해 검색어와 기준을 바꿉니다.
-`max_duration_s`, `min_resolution`, `require_vertical`, `pass_score`, `top_n` 과
+`min_duration_s`, `max_duration_s`, `min_likes`, `min_resolution`, `require_vertical`, `pass_score`, `top_n`, 한 번에 검색할 검색어 수 `round_size` 와
 키워드 목록(`spicy_words`, `korean_mart`, `kid_familiar` 등, `douyin_collector/scoring.py` 참고)을 바꿀 수 있습니다.
 
 ## 알려진 제약

@@ -4,6 +4,7 @@
   https://claude.ai/artifact/E9m1aEqVksM6RNuPobrjTG
 
 1) 하드 필터: 하나라도 걸리면 채점 없이 제외
+   (길이 40초 이상 3분 미만, 좋아요 500 이상은 사용자가 2026-12-16 따로 정함)
 2) 100점 채점, 70점 이상 통과, 높은 순으로 상위 N편 다운로드
    - 자동/반자동 (70점): 재료 20, 인기 20, 아이 입맛 15, 짧고 간단함 15
    - 수동 (30점): 비주얼 20, 편집 적합성 10
@@ -41,7 +42,9 @@ MINUTES_RE = re.compile(r"(\d{1,3})\s*分钟")
 
 @dataclass
 class Rules:
-    max_duration_s: float = 90
+    min_duration_s: float = 40         # 40초 이상 (사용자 지정 2026-12-16)
+    max_duration_s: float = 180        # 3분 미만 (180초는 제외)
+    min_likes: int = 500               # 좋아요 500 이상
     min_resolution: int = 720          # 짧은 변 기준 (720p)
     require_vertical: bool = True
     pass_score: float = 70
@@ -96,8 +99,10 @@ def hard_filter(v: Video, r: Rules) -> list[str]:
     """걸린 이유 목록. 비어 있으면 통과."""
     out: list[str] = []
     text = _text(v)
-    if v.duration_s and v.duration_s > r.max_duration_s:
-        out.append(f"길이 {v.duration_s:.0f}초 > {r.max_duration_s:.0f}초")
+    if v.duration_s and not (r.min_duration_s <= v.duration_s < r.max_duration_s):
+        out.append(f"길이 {v.duration_s:.0f}초 (기준 {r.min_duration_s:.0f}초 이상 {r.max_duration_s:.0f}초 미만)")
+    if v.digg_count < r.min_likes:
+        out.append(f"좋아요 {v.digg_count} < {r.min_likes}")
     if v.width and v.height:
         if r.require_vertical and v.width > v.height:
             out.append(f"가로 영상 ({v.width}x{v.height})")

@@ -13,11 +13,11 @@ import argparse
 import json
 from pathlib import Path
 
-from . import browser, store
+from . import browser, keywords, store
 from .scoring import Rules, rank
 from .subtitle import CenterTextChecker, CenterTextRules
 
-DEFAULT_KEYWORDS = ["儿童早餐", "宝宝早餐", "小学生早餐", "5分钟早餐", "快手早餐"]
+DEFAULT_KEYWORDS = keywords.DEFAULT_KEYWORDS
 
 
 def _load_config(path: Path) -> dict:
@@ -29,7 +29,7 @@ def _load_config(path: Path) -> dict:
 def _keywords(args, cfg) -> list[str]:
     if args.keywords:
         return args.keywords
-    return cfg.get("keywords") or DEFAULT_KEYWORDS
+    return keywords.effective(cfg.get("keywords"))
 
 
 def cmd_login(args, cfg) -> None:
@@ -98,9 +98,18 @@ def cmd_ui(args, cfg) -> None:
 
 
 def cmd_run(args, cfg) -> None:
-    cmd_search(args, cfg)
-    passed = cmd_select(args, cfg)
-    cmd_download(args, cfg, passed)
+    """목표 편수가 모일 때까지 검색어 묶음을 바꿔 가며 검색 → 선별 → 다운로드 (웹 화면과 같은 흐름)."""
+    from .ui import App
+
+    app = App(args.data, args.out, args.profile, args.channel, args.config, DEFAULT_KEYWORDS)
+    app.log = lambda msg: print(msg, flush=True)  # 명령창에서는 화면 기록 없이 출력만
+    if args.keywords or args.top:
+        app.save_settings(args.keywords, args.top)
+    if not args.profile.exists():
+        browser.login(args.profile, args.channel)
+    app._run("all")
+    if app.error:
+        raise SystemExit(1)
 
 
 def main(argv=None) -> None:
