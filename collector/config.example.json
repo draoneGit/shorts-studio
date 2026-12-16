@@ -1,0 +1,10 @@
+{
+  "keywords": ["儿童早餐", "宝宝早餐", "儿童早餐食谱", "宝宝早餐简单", "小学生早餐", "快手早餐 孩子"],
+  "rules": {
+    "min_duration_s": 10,
+    "max_duration_s": 90,
+    "require_vertical": true,
+    "min_likes": 1000,
+    "min_score": 50
+  }
+}

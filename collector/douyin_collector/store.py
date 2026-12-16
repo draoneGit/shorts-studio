@@ -1,0 +1,57 @@
+"""수집 결과 저장: 전체 기록(JSONL)과 선별 결과(CSV)."""
+from __future__ import annotations
+
+import csv
+import json
+from dataclasses import fields
+from pathlib import Path
+
+from .parse import Video
+from .scoring import Judged
+
+_VIDEO_FIELDS = {f.name for f in fields(Video)}
+
+
+def load_collected(path: Path) -> dict[str, Video]:
+    out: dict[str, Video] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                d = json.loads(line)
+                v = Video(**{k: d[k] for k in d if k in _VIDEO_FIELDS})
+                out[v.aweme_id] = v
+    return out
+
+
+def save_collected(path: Path, videos: dict[str, Video]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        for v in videos.values():
+            f.write(json.dumps(v.__dict__, ensure_ascii=False) + "\n")
+    tmp.replace(path)
+
+
+def merge(existing: dict[str, Video], new: list[Video]) -> int:
+    """새로 찾은 영상을 합친다. 이미 있던 영상은 최신 통계로 갱신. 새 영상 수를 돌려줌."""
+    added = 0
+    for v in new:
+        if v.aweme_id not in existing:
+            added += 1
+        existing[v.aweme_id] = v
+    return added
+
+
+def save_candidates(path: Path, judged: list[Judged]) -> None:
+    """엑셀에서 바로 열리도록 UTF-8 BOM CSV. 'url', 'category' 열은 다운로드 도구 입력과 호환."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cols = ["passed", "score", "url", "category", "title", "author_name", "duration_s",
+            "digg_count", "collect_count", "share_count", "comment_count", "play_count",
+            "width", "height", "create_time", "hashtags", "keyword", "aweme_id", "reasons"]
+    with path.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+        w.writeheader()
+        for j in judged:
+            row = j.to_row()
+            row["category"] = j.video.keyword
+            w.writerow(row)
