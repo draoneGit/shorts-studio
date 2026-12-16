@@ -57,6 +57,9 @@
   .thumb { width: 54px; height: 72px; object-fit: cover; border-radius: 4px; background: #eee; display: block; }
   .title a { color: var(--ink); text-decoration: none; font-weight: 600; } .title a:hover { text-decoration: underline; }
   .sub { font-size: 12px; color: var(--muted); }
+  .ko { font-size: 13px; color: #1e40af; margin-top: 2px; }
+  .ko.wait { color: #9ca3af; font-style: italic; }
+  .kob { font-size: 10px; background: #dbeafe; color: #1e40af; border-radius: 3px; padding: 0 4px; margin-right: 4px; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
   .chip { font-size: 11px; background: #f3f4f6; border-radius: 4px; padding: 1px 6px; color: #374151; }
   .score { font-size: 18px; font-weight: 700; }
@@ -270,13 +273,18 @@ async function loadLists() {
   $("c-dl").textContent = ok.length; $("c-rej").textContent = rej.length;
   $("dl").innerHTML = ok.length ? ok.map((r) => `<div class="vid">
       ${r.media ? `<video src="/media/${encodeURI(r.media)}" controls preload="metadata"></video>` : ""}
-      <div><a href="${esc(r.url)}" target="_blank" rel="noreferrer">${esc(r.title || r.aweme_id)}</a><br><span class="sub">${esc(r.author_name)} · ${esc(r.keyword)}</span></div>
+      <div><a href="${esc(r.url)}" target="_blank" rel="noreferrer">${esc(r.title || r.aweme_id)}</a>${koLine(r.title, r.title_ko)}<span class="sub">${esc(r.author_name)} · ${esc(r.keyword)}</span></div>
     </div>`).join("") : `<div class="empty">아직 받은 영상이 없습니다.</div>`;
   $("rej").innerHTML = rej.length ? rej.map((r) => `<tr>
-      <td class="title"><a href="${esc(r.url)}" target="_blank" rel="noreferrer">${esc(r.title || r.aweme_id)}</a><div class="sub">${esc(r.author_name)}</div></td>
+      <td class="title"><a href="${esc(r.url)}" target="_blank" rel="noreferrer">${esc(r.title || r.aweme_id)}</a>${koLine(r.title, r.title_ko)}<div class="sub">${esc(r.author_name)}</div></td>
       <td>${esc(STATUS_NAME[r.status] || r.status)}<div class="sub">${esc(r.detail)}</div></td>
       <td class="sub">${esc((r.downloaded_at || "").replace("T", " "))}</td></tr>`).join("")
     : `<tr><td colspan="3" class="empty">제외된 영상이 없습니다.</td></tr>`;
+}
+
+function koLine(orig, ko) {
+  if (!orig) return "";
+  return ko ? `<div class="ko"><b class="kob">한</b> ${esc(ko)}</div>` : `<div class="ko wait">번역 중…</div>`;
 }
 
 function candRow(c) {
@@ -286,7 +294,7 @@ function candRow(c) {
   return `<tr class="${c.passed ? "" : "fail"}">
     <td><input type="checkbox" class="pick" data-id="${esc(c.id)}" ${selected.has(c.id) ? "checked" : ""}></td>
     <td>${/^https?:/.test(c.cover || "") ? `<img class="thumb" src="${esc(c.cover)}" referrerpolicy="no-referrer" loading="lazy" alt="">` : ""}</td>
-    <td class="title"><a href="${esc(c.url)}" target="_blank" rel="noreferrer">${esc(c.title || "(제목 없음)")}</a>
+    <td class="title"><a href="${esc(c.url)}" target="_blank" rel="noreferrer">${esc(c.title || "(제목 없음)")}</a>${koLine(c.title, c.title_ko)}
       <div class="sub">${esc(c.author)} · ${esc(c.keyword)}</div><div class="chips">${parts}</div>${why}</td>
     <td class="num">${Math.round(c.duration)}초</td>
     <td class="num">${fmt(c.likes)}</td>

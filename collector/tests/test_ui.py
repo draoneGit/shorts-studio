@@ -20,6 +20,7 @@ def _app(tmp_path):
     out.mkdir()
     (out / "a.mp4").write_bytes(b"0123456789")
     (tmp_path / "secret.txt").write_text("no")
+    (tmp_path / "config.json").write_text('{"translate": false}', encoding="utf-8")  # 테스트에선 번역 안 함
     return ui.App(data, out, tmp_path / "profile", None, tmp_path / "config.json", ["kw"])
 
 

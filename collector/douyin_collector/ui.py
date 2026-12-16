@@ -52,7 +52,12 @@ class App:
         self.version = 0
         self.resume_event = threading.Event()  # set = 진행, clear = 일시정지
         self.resume_event.set()
-        self.stop_requested = False  # 후보·다운로드 목록이 바뀔 때마다 증가 → 화면이 다시 불러옴
+        self.stop_requested = False
+        self.translator = None
+        if self.load_config().get("translate", True):
+            from .translate import Translator
+
+            self.translator = Translator(self.data / "translations.json", on_update=self._bump, log=self.log)  # 후보·다운로드 목록이 바뀔 때마다 증가 → 화면이 다시 불러옴
 
     # ---------- 설정 ----------
     def load_config(self) -> dict:
@@ -123,6 +128,14 @@ class App:
         self.save_settings(keywords, top)
         threading.Thread(target=self._run, args=(action, ids), daemon=True).start()
         return None
+
+    def _bump(self) -> None:
+        with self.lock:
+            self.version += 1
+
+    def ko(self, text: str) -> str:
+        """한국어 번역 (아직 없으면 빈 문자열, 뒤에서 번역해 화면이 다시 불러옴)."""
+        return self.translator.get(text) if self.translator else ""
 
     # ---------- 일시정지 / 다시 시작 / 중지 ----------
     def pause(self) -> None:
@@ -332,7 +345,8 @@ class App:
             v = j.video
             d = status.get(v.aweme_id, {})
             rows.append({
-                "id": v.aweme_id, "url": v.url, "title": v.title, "author": v.author_name,
+                "id": v.aweme_id, "url": v.url, "title": v.title, "title_ko": self.ko(v.title),
+                "author": v.author_name,
                 "keyword": v.keyword, "duration": v.duration_s, "likes": v.digg_count,
                 "collects": v.collect_count, "shares": v.share_count, "comments": v.comment_count,
                 "cover": v.cover_url, "score": round(j.score, 1), "passed": j.passed,
@@ -357,7 +371,7 @@ class App:
                 rel = Path(fp).resolve().relative_to(self.out.resolve()).as_posix() if fp else ""
             except ValueError:
                 rel = ""
-            out.append(dict(r, media=rel))
+            out.append(dict(r, media=rel, title_ko=self.ko(r.get("title", ""))))
         return out
 
     def save_manual(self, aweme_id: str, visual: str, edit: str) -> None:
