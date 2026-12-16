@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import browser, keywords, store
+from . import browser, cookies, keywords, store
 from .scoring import Rules, rank
 from .subtitle import CenterTextChecker, CenterTextRules
 
@@ -113,7 +113,9 @@ class App:
 
     # ---------- 작업 ----------
     def start(self, action: str, keywords: list[str] | None, top: int | None,
-              ids: list[str] | None = None) -> str | None:
+              ids: list[str] | None = None, cookie_text: str | None = None) -> str | None:
+        if action == "import_cookies" and not (cookie_text or "").strip():
+            return "쿠키 파일 내용이 비어 있습니다."
         with self.lock:
             if self.running:
                 return "이미 작업이 진행 중입니다."
@@ -125,8 +127,9 @@ class App:
             with self.lock:
                 self.running = False
             return "다운로드할 영상을 먼저 골라 주세요."
-        self.save_settings(keywords, top)
-        threading.Thread(target=self._run, args=(action, ids), daemon=True).start()
+        if action != "import_cookies":
+            self.save_settings(keywords, top)
+        threading.Thread(target=self._run, args=(action, ids, cookie_text), daemon=True).start()
         return None
 
     def _bump(self) -> None:
@@ -168,10 +171,15 @@ class App:
             self.stage = stage
             self.version += 1
 
-    def _run(self, action: str, ids: list[str] | None = None) -> None:
+    def _run(self, action: str, ids: list[str] | None = None, cookie_text: str | None = None) -> None:
         try:
             if action == "login":
                 self._login()
+            elif action == "import_cookies":
+                self._set_stage("login")
+                self.log("쿠키 파일을 로그인 프로필에 넣는 중… (파일은 따로 저장하지 않습니다)")
+                cookies.import_into_profile(cookie_text or "", self.profile, self.channel, self.log)
+                cookie_text = None
             else:
                 if not self.profile.exists():
                     self._login()
@@ -473,6 +481,9 @@ def make_handler(app: App):
             elif u.path in ("/api/pause", "/api/resume", "/api/stop"):
                 getattr(app, u.path.rsplit("/", 1)[1])()
                 self._json({"ok": True})
+            elif u.path == "/api/cookies":
+                err = app.start("import_cookies", None, None, cookie_text=str(b.get("text") or ""))
+                self._json({"ok": err is None, "error": err})
             elif u.path == "/api/login_done":
                 app.login_done()
                 self._json({"ok": True})

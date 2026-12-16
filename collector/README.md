@@ -45,6 +45,16 @@ run.bat 을 더블클릭하면 브라우저에 **진행 화면**이 열립니다
 PC 에 설치된 Edge 를 쓰므로 별도 브라우저(크로미움)를 받지 않습니다.
 다시 로그인하려면 웹 화면의 **도우인 로그인** 버튼이나 `run.bat login` 을 쓰면 됩니다.
 
+### 쿠키 파일로 로그인 (QR 없이)
+
+도우인에 로그인된 브라우저에서 쿠키를 내보낸 파일이 있으면, 웹 화면의 **쿠키 파일로 로그인** 버튼으로 골라 넣으면 됩니다.
+명령창에서는 `python -m douyin_collector --channel msedge login --cookies 쿠키파일.txt`.
+
+- 읽는 형식: Netscape `cookies.txt`(Get cookies.txt 등), JSON 내보내기(Cookie-Editor, EditThisCookie), `sessionid=...; ttwid=...` 한 줄
+- 도우인 관련 도메인 쿠키만 골라 로그인 프로필(`.douyin_profile`)에 넣고, 파일 자체는 어디에도 저장하지 않습니다.
+- `sessionid` 쿠키가 없거나 만료됐으면 로그인 상태가 아니므로 QR 로그인을 쓰세요.
+- 쿠키 파일은 계정 비밀번호와 같습니다. 남에게 주거나 저장소에 올리지 마세요.
+
 ## 직접 설치 (Windows PowerShell)
 
 ```powershell

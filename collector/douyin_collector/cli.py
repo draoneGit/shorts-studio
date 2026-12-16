@@ -1,6 +1,7 @@
 """도우인 아이 아침요리 영상 수집기 명령줄.
 
     python -m douyin_collector login              # 처음 한 번: 도우인 로그인
+    python -m douyin_collector login --cookies cookies.txt   # 또는 쿠키 파일로 로그인
     python -m douyin_collector search             # 키워드 검색 → data/collected.jsonl
     python -m douyin_collector select             # 선별 → data/candidates.csv
     python -m douyin_collector download           # 70점 이상 중 상위 20편 다운로드
@@ -33,6 +34,12 @@ def _keywords(args, cfg) -> list[str]:
 
 
 def cmd_login(args, cfg) -> None:
+    if args.cookies:
+        from . import cookies
+
+        cookies.import_into_profile(args.cookies.read_text(encoding="utf-8", errors="replace"),
+                                    args.profile, args.channel)
+        return
     browser.login(args.profile, args.channel)
 
 
@@ -120,7 +127,8 @@ def main(argv=None) -> None:
     ap.add_argument("--data", type=Path, default=Path("data"), help="수집 결과 폴더")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("login", help="도우인 로그인 (처음 한 번)")
+    p = sub.add_parser("login", help="도우인 로그인 (처음 한 번)")
+    p.add_argument("--cookies", type=Path, help="QR 대신 가지고 있는 쿠키 파일(cookies.txt / JSON)로 로그인")
     for name in ("search", "run"):
         p = sub.add_parser(name, help="키워드 검색" if name == "search" else "검색+선별+다운로드")
         p.add_argument("-k", "--keywords", nargs="+", help="검색어 (기본: 설정 파일 또는 기본 목록)")

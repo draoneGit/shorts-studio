@@ -97,6 +97,8 @@
         <button data-action="select">다시 선별</button>
         <button data-action="download">다운로드만</button>
         <button data-action="login">도우인 로그인</button>
+        <button id="cookiebtn" title="가지고 있는 도우인 쿠키 파일(cookies.txt 또는 JSON)로 QR 없이 로그인">쿠키 파일로 로그인</button>
+        <input id="cookiefile" type="file" accept=".txt,.json,text/plain,application/json" style="display:none">
         <span id="runctl" style="display:none; gap:8px">
           <button id="pausebtn">⏸ 일시정지</button>
           <button id="resumebtn" class="primary" style="display:none">▶ 다시 시작</button>
@@ -181,6 +183,17 @@ document.querySelectorAll("[data-action]").forEach((b) => b.onclick = async () =
   poll();
 });
 $("logindone").onclick = () => api("/api/login_done", {});
+$("cookiebtn").onclick = () => { $("cookiefile").value = ""; $("cookiefile").click(); };
+$("cookiefile").onchange = async () => {
+  const f = $("cookiefile").files[0];
+  if (!f) return;
+  if (f.size > 2 * 1024 * 1024) { alert("쿠키 파일이 너무 큽니다 (2MB 이하)."); return; }
+  const text = await f.text();
+  $("cookiefile").value = "";
+  const r = await api("/api/cookies", {text});
+  if (!r.ok) alert(r.error);
+  poll();
+};
 $("pausebtn").onclick = () => api("/api/pause", {}).then(poll);
 $("resumebtn").onclick = () => api("/api/resume", {}).then(poll);
 $("stopbtn").onclick = () => { if (confirm("작업을 중지할까요? 지금까지 모은 후보와 받은 영상은 남습니다.")) api("/api/stop", {}).then(poll); };
@@ -205,6 +218,7 @@ $("dlsel").onclick = async () => {
 function render(s) {
   running = s.running;
   document.querySelectorAll("[data-action]").forEach((b) => b.disabled = s.running);
+  $("cookiebtn").disabled = s.running;
   updateSelUI();
   if (!settingsLoaded) {
     $("keywords").value = s.settings.keywords.join("\n");
