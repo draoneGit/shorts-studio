@@ -213,7 +213,7 @@ class YtDlpFetcher:
 # ---------------- 공통 반복 ----------------
 
 def download(videos: list[Video], out: Path, want: int, fetcher, checker=None,
-             log=print, on_event=None) -> int:
+             log=print, on_event=None, checkpoint=None) -> int:
     """fetcher.fetch(video, out) 로 하나씩 받는다. on_event('download', row) 로 결과를 알린다."""
     out.mkdir(parents=True, exist_ok=True)
     archive = Archive(out / "archive.txt")
@@ -227,6 +227,8 @@ def download(videos: list[Video], out: Path, want: int, fetcher, checker=None,
         for i, v in enumerate(videos, 1):
             if ok >= want:
                 break
+            if checkpoint:
+                checkpoint()
             row = {"downloaded_at": dt.datetime.now().isoformat(timespec="seconds"),
                    "aweme_id": v.aweme_id, "url": v.url, "author_name": v.author_name,
                    "title": v.title[:200], "keyword": v.keyword}

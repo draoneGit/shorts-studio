@@ -94,11 +94,17 @@
         <button data-action="select">다시 선별</button>
         <button data-action="download">다운로드만</button>
         <button data-action="login">도우인 로그인</button>
+        <span id="runctl" style="display:none; gap:8px">
+          <button id="pausebtn">⏸ 일시정지</button>
+          <button id="resumebtn" class="primary" style="display:none">▶ 다시 시작</button>
+          <button id="stopbtn">■ 중지</button>
+        </span>
         <div class="sub" style="flex-basis:100%">‘전체 실행’은 받을 영상 수가 모일 때까지 검색어를 몇 개씩 바꿔 가며 계속 찾습니다. 다음 실행은 지난번에 멈춘 검색어부터 이어서 합니다.</div>
       </div>
     </div>
   </section>
 
+  <div id="paused" class="banner info"><span>일시정지 중입니다. ‘다시 시작’을 누르면 멈춘 곳부터 이어서 합니다.</span></div>
   <div id="captcha" class="banner warn"><span>⚠ 도우인 인증(캡차) 화면이 떴습니다. Edge 창에서 인증을 풀어 주세요. 풀리면 자동으로 계속합니다.</span></div>
   <div id="loginwait" class="banner info"><span>Edge 창에서 도우인 앱으로 QR 코드를 스캔해 로그인한 뒤, 오른쪽 버튼을 누르세요.</span><button class="primary" id="logindone">로그인 완료</button></div>
   <div id="error" class="banner err"><span id="errortext"></span></div>
@@ -172,6 +178,9 @@ document.querySelectorAll("[data-action]").forEach((b) => b.onclick = async () =
   poll();
 });
 $("logindone").onclick = () => api("/api/login_done", {});
+$("pausebtn").onclick = () => api("/api/pause", {}).then(poll);
+$("resumebtn").onclick = () => api("/api/resume", {}).then(poll);
+$("stopbtn").onclick = () => { if (confirm("작업을 중지할까요? 지금까지 모은 후보와 받은 영상은 남습니다.")) api("/api/stop", {}).then(poll); };
 document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => {
   document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x === b));
   document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("on", p.id === "p-" + b.dataset.tab));
@@ -201,7 +210,11 @@ function render(s) {
     settingsLoaded = true;
   }
   const st = $("stage");
-  st.textContent = STAGE_NAME[s.stage] || s.stage;
+  st.textContent = s.paused ? "일시정지" : (STAGE_NAME[s.stage] || s.stage);
+  $("runctl").style.display = s.running ? "inline-flex" : "none";
+  $("pausebtn").style.display = s.paused ? "none" : "";
+  $("resumebtn").style.display = s.paused ? "" : "none";
+  $("paused").classList.toggle("show", !!s.paused);
   st.className = "pill " + (s.stage === "done" ? "ok" : s.stage === "error" ? "bad" : s.running ? "" : "gray");
   const lg = $("login");
   lg.textContent = s.logged_in ? "도우인 로그인됨" : "로그인 필요";
