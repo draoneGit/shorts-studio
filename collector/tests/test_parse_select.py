@@ -154,3 +154,16 @@ def test_store_roundtrip(tmp_path):
     text = out.read_text(encoding="utf-8-sig")
     assert text.splitlines()[0].startswith("passed,score,재료,인기")
     assert "https://www.douyin.com/video/111" in text
+
+
+def test_special_line_breaks_in_title_survive_save_and_load(tmp_path):
+    v = videos_from_response({"data": [aweme("u1", desc="宝宝早餐 简单 好吃\x85")]})[0]
+    assert " " not in v.title and v.title == "宝宝早餐 简单 好吃"
+    # 예전 버전이 특수 문자를 그대로 저장한 파일도 읽혀야 한다
+    p = tmp_path / "c.jsonl"
+    p.write_text(json.dumps({"aweme_id": "old", "url": "u", "title": "a b"}, ensure_ascii=False) + "\n",
+                 encoding="utf-8")
+    assert store.load_collected(p)["old"].title == "a b"
+    coll = {"u1": v}
+    store.save_collected(p, coll)
+    assert store.load_collected(p)["u1"].title == v.title
