@@ -20,6 +20,7 @@ def _app(tmp_path):
     out.mkdir()
     (out / "a.mp4").write_bytes(b"0123456789")
     (tmp_path / "secret.txt").write_text("no")
+    (tmp_path / "config.json").write_text('{"translate": false}', encoding="utf-8")  # 테스트에선 번역 안 함
     return ui.App(data, out, tmp_path / "profile", None, tmp_path / "config.json", ["kw"])
 
 
@@ -72,3 +73,38 @@ def test_log_and_events(tmp_path):
     s = app.state(0)
     assert s["logs"][-1]["msg"] == "hello" and s["search"]["total"] == 2 and s["captcha"]
     assert app.state(s["last_seq"])["logs"] == []
+
+
+def test_cookie_upload(tmp_path, monkeypatch):
+    import time
+
+    from douyin_collector import cookies
+
+    got = {}
+
+    def fake_import(text, profile, channel, log):
+        got["text"] = text
+        profile.mkdir()
+        log("넣음")
+        return 1
+
+    monkeypatch.setattr(cookies, "import_into_profile", fake_import)
+    app = _app(tmp_path)
+    httpd, base = _serve(app)
+    try:
+        def post(body):
+            req = urllib.request.Request(base + "/api/cookies", data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"})
+            return json.loads(urllib.request.urlopen(req).read())
+
+        assert post({"text": "  "})["ok"] is False
+        assert post({"text": "sessionid=abc"})["ok"] is True
+        for _ in range(50):
+            if not app.running:
+                break
+            time.sleep(0.05)
+        state = json.loads(_get(base + "/api/state?since=0")[1])
+        assert got["text"] == "sessionid=abc" and state["logged_in"] is True and state["stage"] == "done"
+        assert not list(tmp_path.rglob("*cookie*"))  # 쿠키 내용을 파일로 남기지 않음
+    finally:
+        httpd.shutdown()

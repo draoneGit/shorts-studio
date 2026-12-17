@@ -17,6 +17,7 @@ def test_effective_upgrades_old_default():
 
 
 def _app(tmp_path):
+    (tmp_path / "config.json").write_text('{"translate": false}', encoding="utf-8")
     a = ui.App(tmp_path / "data", tmp_path / "dl", tmp_path / "p", None, tmp_path / "config.json", [])
     a.save_settings(list("abcdefg"), 5)
     cfg = a.load_config()

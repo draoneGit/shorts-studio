@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import browser, keywords, store
+from . import browser, cookies, keywords, store
 from .scoring import Rules, rank
 from .subtitle import CenterTextChecker, CenterTextRules
 
@@ -52,7 +52,12 @@ class App:
         self.version = 0
         self.resume_event = threading.Event()  # set = 진행, clear = 일시정지
         self.resume_event.set()
-        self.stop_requested = False  # 후보·다운로드 목록이 바뀔 때마다 증가 → 화면이 다시 불러옴
+        self.stop_requested = False
+        self.translator = None
+        if self.load_config().get("translate", True):
+            from .translate import Translator
+
+            self.translator = Translator(self.data / "translations.json", on_update=self._bump, log=self.log)  # 후보·다운로드 목록이 바뀔 때마다 증가 → 화면이 다시 불러옴
 
     # ---------- 설정 ----------
     def load_config(self) -> dict:
@@ -108,7 +113,9 @@ class App:
 
     # ---------- 작업 ----------
     def start(self, action: str, keywords: list[str] | None, top: int | None,
-              ids: list[str] | None = None) -> str | None:
+              ids: list[str] | None = None, cookie_text: str | None = None) -> str | None:
+        if action == "import_cookies" and not (cookie_text or "").strip():
+            return "쿠키 파일 내용이 비어 있습니다."
         with self.lock:
             if self.running:
                 return "이미 작업이 진행 중입니다."
@@ -120,9 +127,18 @@ class App:
             with self.lock:
                 self.running = False
             return "다운로드할 영상을 먼저 골라 주세요."
-        self.save_settings(keywords, top)
-        threading.Thread(target=self._run, args=(action, ids), daemon=True).start()
+        if action != "import_cookies":
+            self.save_settings(keywords, top)
+        threading.Thread(target=self._run, args=(action, ids, cookie_text), daemon=True).start()
         return None
+
+    def _bump(self) -> None:
+        with self.lock:
+            self.version += 1
+
+    def ko(self, text: str) -> str:
+        """한국어 번역 (아직 없으면 빈 문자열, 뒤에서 번역해 화면이 다시 불러옴)."""
+        return self.translator.get(text) if self.translator else ""
 
     # ---------- 일시정지 / 다시 시작 / 중지 ----------
     def pause(self) -> None:
@@ -155,10 +171,15 @@ class App:
             self.stage = stage
             self.version += 1
 
-    def _run(self, action: str, ids: list[str] | None = None) -> None:
+    def _run(self, action: str, ids: list[str] | None = None, cookie_text: str | None = None) -> None:
         try:
             if action == "login":
                 self._login()
+            elif action == "import_cookies":
+                self._set_stage("login")
+                self.log("쿠키 파일을 로그인 프로필에 넣는 중… (파일은 따로 저장하지 않습니다)")
+                cookies.import_into_profile(cookie_text or "", self.profile, self.channel, self.log)
+                cookie_text = None
             else:
                 if not self.profile.exists():
                     self._login()
@@ -332,7 +353,8 @@ class App:
             v = j.video
             d = status.get(v.aweme_id, {})
             rows.append({
-                "id": v.aweme_id, "url": v.url, "title": v.title, "author": v.author_name,
+                "id": v.aweme_id, "url": v.url, "title": v.title, "title_ko": self.ko(v.title),
+                "author": v.author_name,
                 "keyword": v.keyword, "duration": v.duration_s, "likes": v.digg_count,
                 "collects": v.collect_count, "shares": v.share_count, "comments": v.comment_count,
                 "cover": v.cover_url, "score": round(j.score, 1), "passed": j.passed,
@@ -357,7 +379,7 @@ class App:
                 rel = Path(fp).resolve().relative_to(self.out.resolve()).as_posix() if fp else ""
             except ValueError:
                 rel = ""
-            out.append(dict(r, media=rel))
+            out.append(dict(r, media=rel, title_ko=self.ko(r.get("title", ""))))
         return out
 
     def save_manual(self, aweme_id: str, visual: str, edit: str) -> None:
@@ -459,6 +481,9 @@ def make_handler(app: App):
             elif u.path in ("/api/pause", "/api/resume", "/api/stop"):
                 getattr(app, u.path.rsplit("/", 1)[1])()
                 self._json({"ok": True})
+            elif u.path == "/api/cookies":
+                err = app.start("import_cookies", None, None, cookie_text=str(b.get("text") or ""))
+                self._json({"ok": err is None, "error": err})
             elif u.path == "/api/login_done":
                 app.login_done()
                 self._json({"ok": True})
