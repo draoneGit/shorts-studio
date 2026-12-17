@@ -36,6 +36,8 @@ def count_cjk(texts, scores, min_conf: float) -> tuple[int, str]:
 
 
 class CenterTextChecker:
+    kind = "center_subtitle"
+
     def __init__(self, rules: CenterTextRules | None = None):
         self.rules = rules or CenterTextRules()
         import cv2  # noqa: F401 - 없으면 여기서 바로 알 수 있게

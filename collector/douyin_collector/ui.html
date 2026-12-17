@@ -157,7 +157,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":
 const fmt = (n) => Number(n || 0).toLocaleString("ko-KR");
 const STAGE_NAME = {idle:"대기", login:"로그인", search:"검색 중", select:"선별 중", download:"다운로드 중", done:"완료", error:"오류"};
 const ORDER = ["login", "search", "select", "download"];
-const STATUS_NAME = {ok:"받음", rejected_center_subtitle:"제외: 중앙 자막", skipped_already_downloaded:"이미 받음"};
+const STATUS_NAME = {ok:"받음", rejected_center_subtitle:"제외: 중앙 자막", rejected_person:"제외: 중간에 사람", skipped_already_downloaded:"이미 받음"};
 let lastSeq = 0, lastVersion = -1, settingsLoaded = false, running = false;
 const selected = new Set();   // 사용자가 고른 영상 id (목록을 다시 그려도 유지)
 let shown = [];
