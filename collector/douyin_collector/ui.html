@@ -134,6 +134,7 @@
     <div class="panel on" id="p-cand">
       <div class="toolbar">
         <label style="margin:0"><input type="checkbox" id="onlypass" checked> 70점 이상만 보기</label>
+        <button id="restoredel" style="display:none"></button>
         <span class="sub">왼쪽 칸에 체크해 골라 받을 수 있습니다 (70점 미만도 가능). 비주얼(0~20)·편집(0~10)은 직접 매기면 점수에 바로 반영되고, 비워 두면 절반으로 계산합니다.</span>
       </div>
       <div class="tablewrap" id="candwrap"><table>
@@ -149,7 +150,7 @@
   </section>
 </main>
 
-<div id="selbar"><span id="selcount"></span><button class="primary" id="dlsel">다운로드</button><button id="clearsel">선택 해제</button></div>
+<div id="selbar"><span id="selcount"></span><button class="primary" id="dlsel">다운로드</button><button id="delsel">선택한 후보 삭제</button><button id="clearsel">선택 해제</button></div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -207,6 +208,16 @@ $("selall").onchange = (e) => {
   document.querySelectorAll(".pick").forEach((cb) => cb.checked = selected.has(cb.dataset.id));
   updateSelUI();
 };
+$("delsel").onclick = async () => {
+  if (!confirm(`선택한 후보 ${selected.size}편을 목록에서 삭제할까요?\n다시 검색해도 나오지 않습니다. (받은 영상 파일은 지우지 않음)`)) return;
+  await api("/api/delete", {ids: [...selected]});
+  selected.clear(); updateSelUI(); poll();
+};
+$("restoredel").onclick = async () => {
+  if (!confirm("삭제했던 후보를 모두 목록에 되돌릴까요?")) return;
+  await api("/api/restore_deleted", {});
+  poll();
+};
 $("clearsel").onclick = () => { selected.clear(); document.querySelectorAll(".pick").forEach((cb) => cb.checked = false); updateSelUI(); };
 $("dlsel").onclick = async () => {
   const ids = shown.map((c) => c.id).filter((id) => selected.has(id)).concat([...selected].filter((id) => !shown.some((c) => c.id === id)));
@@ -263,6 +274,8 @@ function render(s) {
     if (atBottom) box.scrollTop = box.scrollHeight;
     lastSeq = s.last_seq;
   }
+  $("restoredel").style.display = s.deleted ? "" : "none";
+  $("restoredel").textContent = `삭제한 후보 ${s.deleted}편 되돌리기`;
   if (s.version !== lastVersion) { lastVersion = s.version; loadLists(); }
 }
 

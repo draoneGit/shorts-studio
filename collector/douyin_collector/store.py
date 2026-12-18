@@ -74,3 +74,18 @@ def load_manual_scores(path: Path) -> dict[str, dict]:
                 if aid:
                     out[aid] = {k: (row.get(k) or "").strip() for k in ("visual", "edit")}
     return out
+
+
+def load_deleted(path: Path) -> set[str]:
+    """사용자가 화면에서 삭제한 후보 id. 다시 검색해도 목록·선별·다운로드에 나오지 않는다."""
+    try:
+        return {str(x) for x in json.loads(path.read_text(encoding="utf-8"))}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def save_deleted(path: Path, ids: set[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(sorted(ids)), encoding="utf-8")
+    tmp.replace(path)

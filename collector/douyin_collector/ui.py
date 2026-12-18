@@ -108,6 +108,7 @@ class App:
                 "logged_in": self.profile.exists(),
                 "search": dict(self.search), "download": dict(self.dl), "round": dict(self.round), "error": self.error,
                 "version": self.version, "settings": self.settings(),
+                "deleted": len(store.load_deleted(self._deleted_path)),
                 "logs": [x for x in self.logs if x["seq"] > since], "last_seq": self.seq,
             }
 
@@ -286,6 +287,8 @@ class App:
 
     def ranked(self):
         collected = store.load_collected(self.data / "collected.jsonl")
+        for vid in store.load_deleted(self._deleted_path):
+            collected.pop(vid, None)
         cfg = self.load_config()
         manual = store.load_manual_scores(self.data / "manual_scores.csv")
         return rank(list(collected.values()), Rules.from_dict(cfg.get("rules", {})), manual), manual
@@ -375,6 +378,30 @@ class App:
                 rel = ""
             out.append(dict(r, media=rel, title_ko=self.ko(r.get("title", ""))))
         return out
+
+    @property
+    def _deleted_path(self) -> Path:
+        return self.data / "deleted.json"
+
+    def delete_candidates(self, ids: list[str]) -> int:
+        """후보 목록에서 지운다. 받은 영상 파일은 건드리지 않는다."""
+        with self.lock:
+            deleted = store.load_deleted(self._deleted_path)
+            before = len(deleted)
+            deleted.update(str(i) for i in ids)
+            store.save_deleted(self._deleted_path, deleted)
+            self.version += 1
+        n = len(deleted) - before
+        self.log(f"후보 {n}편을 목록에서 삭제했습니다. 다시 검색해도 나오지 않습니다.")
+        return n
+
+    def restore_deleted(self) -> int:
+        with self.lock:
+            n = len(store.load_deleted(self._deleted_path))
+            self._deleted_path.unlink(missing_ok=True)
+            self.version += 1
+        self.log(f"삭제했던 후보 {n}편을 되돌렸습니다.")
+        return n
 
     def save_manual(self, aweme_id: str, visual: str, edit: str) -> None:
         path = self.data / "manual_scores.csv"
@@ -478,6 +505,11 @@ def make_handler(app: App):
             elif u.path == "/api/cookies":
                 err = app.start("import_cookies", None, None, cookie_text=str(b.get("text") or ""))
                 self._json({"ok": err is None, "error": err})
+            elif u.path == "/api/delete":
+                n = app.delete_candidates([str(x) for x in b.get("ids") or []])
+                self._json({"ok": True, "deleted": n})
+            elif u.path == "/api/restore_deleted":
+                self._json({"ok": True, "restored": app.restore_deleted()})
             elif u.path == "/api/login_done":
                 app.login_done()
                 self._json({"ok": True})
