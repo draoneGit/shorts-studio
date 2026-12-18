@@ -17,3 +17,11 @@ def test_non_windows_does_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(shortcut.sys, "platform", "linux")
     assert shortcut.create(tmp_path, log=lambda *_: None) is None
     assert not (tmp_path / ".shortcut_made").exists()
+
+
+def test_package_icon_installed_and_refreshed(tmp_path):
+    dest = shortcut.install_icon(tmp_path)
+    data = dest.read_bytes()
+    assert data == shortcut.PACKAGE_ICON.read_bytes() and data[:4] == b"\x00\x00\x01\x00"
+    dest.write_bytes(b"old")
+    assert shortcut.install_icon(tmp_path).read_bytes() == data
