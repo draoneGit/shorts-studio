@@ -212,7 +212,8 @@ class YtDlpFetcher:
 
 # ---------------- 공통 반복 ----------------
 
-REJECT_LABELS = {"person": "영상 중간에 사람", "center_subtitle": "화면 중앙 중국어 자막"}
+REJECT_LABELS = {"person": "영상 중간에 사람", "center_subtitle": "화면 중앙 중국어 자막",
+                 "multi_subtitle": "위·아래 여러 곳 중국어 자막"}
 
 
 def download(videos: list[Video], out: Path, want: int, fetcher, checker=None,
@@ -264,9 +265,9 @@ def download(videos: list[Video], out: Path, want: int, fetcher, checker=None,
             if on_event:
                 on_event("download", dict(row, accepted=ok, want=want))
     if ok < want:
-        log(f"후보가 모자라 {ok}편만 확보했습니다 (사람·중앙 자막 검사로 제외 {rejected}편).")
+        log(f"후보가 모자라 {ok}편만 확보했습니다 (사람·자막 검사로 제외 {rejected}편).")
     elif rejected:
-        log(f"사람·중앙 자막 검사로 {rejected}편 제외 → {out / '_rejected'}")
+        log(f"사람·자막 검사로 {rejected}편 제외 → {out / '_rejected'}")
     return ok
 
 

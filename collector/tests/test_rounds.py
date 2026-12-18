@@ -29,18 +29,18 @@ def _app(tmp_path):
 def test_run_until_enough_keeps_searching(tmp_path, monkeypatch):
     a = _app(tmp_path)
     searched, gains = [], iter([1, 0, 3, 9])
-    monkeypatch.setattr(a, "_search", lambda kws: searched.append(kws))
+    monkeypatch.setattr(a, "_search", lambda kws, max_per_keyword=60: searched.append(kws))
     monkeypatch.setattr(a, "_select", lambda: None)
     monkeypatch.setattr(a, "_download_round", lambda need, att, base=0: min(need, next(gains)))
     a._run_until_enough()
     assert searched == [["a", "b"], ["c", "d"], ["e", "f"], ["g"]]
-    assert keywords.load_start(a.data / "keyword_state.json") == 8  # 다음엔 b(8 % 7 = 1)부터
+    assert keywords.load_start(a.data / "keyword_state.json") == 1  # 다음엔 b 부터
 
 
 def test_run_until_enough_stops_when_full_and_resumes(tmp_path, monkeypatch):
     a = _app(tmp_path)
     searched = []
-    monkeypatch.setattr(a, "_search", lambda kws: searched.append(kws))
+    monkeypatch.setattr(a, "_search", lambda kws, max_per_keyword=60: searched.append(kws))
     monkeypatch.setattr(a, "_select", lambda: None)
     monkeypatch.setattr(a, "_download_round", lambda need, att, base=0: need)
     a._run_until_enough()
@@ -55,7 +55,7 @@ def test_pause_resume_and_stop(tmp_path, monkeypatch):
     a = _app(tmp_path)
     progressed = []
 
-    def fake_search(kws):
+    def fake_search(kws, max_per_keyword=60):
         for k in kws:
             a.checkpoint()
             progressed.append(k)
@@ -85,3 +85,20 @@ def test_pause_resume_and_stop(tmp_path, monkeypatch):
     assert not s["running"] and s["stage"] == "idle" and not s["error"]
     assert any("중지했습니다" in x["msg"] for x in s["logs"])
     assert len(progressed) < 7
+
+
+def test_keeps_going_past_one_lap_with_new_keywords(tmp_path, monkeypatch):
+    a = _app(tmp_path)
+    searched = []
+    gains = iter([0, 0, 0, 0, 2, 3])  # 첫 바퀴(4라운드)에선 하나도 못 받음
+    monkeypatch.setattr(a, "_search", lambda kws, max_per_keyword=60: searched.append((kws, max_per_keyword)))
+    monkeypatch.setattr(a, "_select", lambda: None)
+    monkeypatch.setattr(a, "_download_round", lambda need, att, base=0: min(need, next(gains)))
+    a._run_until_enough()
+    assert len(searched) == 6
+    assert searched[4] == (["b 简单", "c 简单"], 100) and searched[5][0] == ["d 简单", "e 简单"]
+
+
+def test_lap_keywords_skip_suffix_already_in_keyword():
+    assert keywords.lap_keywords(["x"], 0) == ["x"]
+    assert keywords.lap_keywords(["简单早餐"], 1) == ["简单早餐 快手"]

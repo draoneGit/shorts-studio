@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import browser, cookies, keywords, store
+from .download import Archive
 from .scoring import Rules, rank
 from .checks import make_checker
 
@@ -35,6 +36,7 @@ class Stopped(Exception):
 class App:
     def __init__(self, data: Path, out: Path, profile: Path, channel: str | None, config: Path,
                  default_keywords: list[str]):
+        self.hidden = {"done": 0, "dup": 0}
         self.data, self.out, self.profile, self.channel, self.config = data, out, profile, channel, config
         self.default_keywords = default_keywords
         self.lock = threading.Lock()
@@ -108,7 +110,7 @@ class App:
                 "logged_in": self.profile.exists(),
                 "search": dict(self.search), "download": dict(self.dl), "round": dict(self.round), "error": self.error,
                 "version": self.version, "settings": self.settings(),
-                "deleted": len(store.load_deleted(self._deleted_path)),
+                "deleted": len(store.load_deleted(self._deleted_path)), "hidden": dict(self.hidden),
                 "logs": [x for x in self.logs if x["seq"] > since], "last_seq": self.seq,
             }
 
@@ -226,31 +228,43 @@ class App:
         return keywords.rounds(st["keywords"], st["round_size"], keywords.load_start(self._kw_state))
 
     def _run_until_enough(self) -> None:
-        """목표 편수가 모일 때까지 검색어 묶음을 바꿔 가며 검색 → 선별 → 다운로드를 반복."""
+        """목표 편수가 모일 때까지 검색어 묶음을 바꿔 가며 검색 → 선별 → 다운로드를 반복.
+
+        검색어를 한 바퀴 다 돌아도 모자라면 멈추지 않고, 검색어에 꾸밈말을 붙여(简单, 快手 …)
+        다음 바퀴를 계속 돈다. 꾸밈말까지 모두 써 버리거나 '중지'를 누르면 멈춘다.
+        """
         st = self.settings()
         want = st["top"]
-        rounds = self._next_rounds()
-        start = keywords.load_start(self._kw_state)
+        size = st["round_size"]
+        n_kw = len(st["keywords"])
+        pos = keywords.load_start(self._kw_state)
         got = 0
         attempted: set[str] = set()
         with self.lock:
             self._dl_base = 0
             self.dl.update(accepted=0, want=want, current="")
-        for i, batch in enumerate(rounds, 1):
-            self.checkpoint()
-            with self.lock:
-                self.round.update(index=i, total=len(rounds))
-            self.log(f"===== 라운드 {i}/{len(rounds)}: {', '.join(batch)} (확보 {got}/{want}편) =====")
-            self._search(batch)
-            # 다음 실행은 이번에 검색하지 않은 검색어부터
-            keywords.save_start(self._kw_state, start + st["round_size"] * i)
-            self._select()
-            got += self._download_round(want - got, attempted, base=got)
-            if got >= want:
-                self.log(f"목표 {want}편을 모두 확보했습니다.")
-                return
-            self.log(f"아직 {want - got}편 모자라서 다음 검색어로 계속 찾습니다.")
-        self.log(f"검색어를 한 바퀴 다 돌았지만 {got}/{want}편만 확보했습니다. 검색어를 더 넣거나 다시 실행하세요.")
+        max_laps = 1 + len(keywords.LAP_SUFFIXES)
+        for lap in range(max_laps):
+            rounds = keywords.rounds(st["keywords"], size, pos)
+            if lap:
+                self.log(f"검색어를 한 바퀴 다 돌았지만 {got}/{want}편이라, 검색어를 바꿔 {lap + 1}바퀴째를 계속합니다.")
+            for i, batch in enumerate(rounds, 1):
+                self.checkpoint()
+                kws = keywords.lap_keywords(batch, lap)
+                with self.lock:
+                    self.round.update(index=i, total=len(rounds), lap=lap + 1)
+                self.log(f"===== {lap + 1}바퀴 라운드 {i}/{len(rounds)}: {', '.join(kws)} (확보 {got}/{want}편) =====")
+                self._search(kws, max_per_keyword=60 if lap == 0 else 100)
+                pos = (pos + size) % max(1, n_kw)
+                keywords.save_start(self._kw_state, pos)  # 다음 실행은 이번에 검색하지 않은 검색어부터
+                self._select()
+                got += self._download_round(want - got, attempted, base=got)
+                if got >= want:
+                    self.log(f"목표 {want}편을 모두 확보했습니다.")
+                    return
+                self.log(f"아직 {want - got}편 모자라서 다음 검색어로 계속 찾습니다.")
+        self.log(f"검색어를 {max_laps}바퀴(꾸밈말 포함) 모두 돌았지만 {got}/{want}편만 확보했습니다. "
+                 "검색어를 더 넣고 다시 실행하세요.")
 
     def _login(self) -> None:
         self._set_stage("login")
@@ -267,11 +281,11 @@ class App:
         if ev:
             ev.set()
 
-    def _search(self, kws: list[str]) -> None:
+    def _search(self, kws: list[str], max_per_keyword: int = 60) -> None:
         self._set_stage("search")
         try:
-            found = browser.search(kws, self.profile, channel=self.channel, log=self.log, on_event=self.on_event,
-                                   checkpoint=self.checkpoint)
+            found = browser.search(kws, self.profile, max_per_keyword=max_per_keyword, channel=self.channel,
+                                   log=self.log, on_event=self.on_event, checkpoint=self.checkpoint)
         except Stopped as e:  # 중지해도 그때까지 찾은 영상은 저장
             self._save_found(getattr(e, "partial", []))
             raise
@@ -289,9 +303,14 @@ class App:
         collected = store.load_collected(self.data / "collected.jsonl")
         for vid in store.load_deleted(self._deleted_path):
             collected.pop(vid, None)
+        # 영상 Key 관리: 이미 받았거나 제외한 영상(downloads/archive.txt)과 같은 영상, 후보끼리 겹치는 영상은 뺀다
+        done = Archive(self.out / "archive.txt").ids
+        videos, n_done, n_dup = store.dedupe(list(collected.values()), done)
+        with self.lock:
+            self.hidden = {"done": n_done, "dup": n_dup}
         cfg = self.load_config()
         manual = store.load_manual_scores(self.data / "manual_scores.csv")
-        return rank(list(collected.values()), Rules.from_dict(cfg.get("rules", {})), manual), manual
+        return rank(videos, Rules.from_dict(cfg.get("rules", {})), manual), manual
 
     def _select(self) -> None:
         self._set_stage("select")
@@ -300,7 +319,9 @@ class App:
             raise RuntimeError("수집된 영상이 없습니다. 먼저 검색을 실행하세요.")
         store.save_candidates(self.data / "candidates.csv", judged)
         n = sum(j.passed for j in judged)
-        self.log(f"선별 완료: {len(judged)}개 중 {n}개가 70점 이상")
+        h = self.hidden
+        self.log(f"선별 완료: {len(judged)}개 중 {n}개가 70점 이상"
+                 f" (이미 받은 영상 {h['done']}개, 중복 영상 {h['dup']}개는 후보에서 뺌)")
 
     def _download_round(self, need: int, attempted: set[str], base: int = 0,
                         only: list[str] | None = None) -> int:

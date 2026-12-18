@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from dataclasses import fields
 from pathlib import Path
 
@@ -89,3 +90,43 @@ def save_deleted(path: Path, ids: set[str]) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(sorted(ids)), encoding="utf-8")
     tmp.replace(path)
+
+
+_HASHTAG = re.compile(r"#\S+")
+_KEY_DROP = re.compile(r"[\s\W_]+")
+
+
+def content_key(v: Video) -> str:
+    """같은 영상(다시 올린 것 포함)을 알아보는 열쇠: 해시태그·기호를 뺀 제목 앞부분 + 길이(초).
+    제목이 거의 없으면 영상 ID 를 쓴다."""
+    t = _KEY_DROP.sub("", _HASHTAG.sub("", v.title or "")).lower()[:30]
+    if len(t) < 6:
+        return "id:" + v.aweme_id
+    return f"{t}|{round(v.duration_s or 0)}"
+
+
+def dedupe(videos: list[Video], done_ids: set[str]) -> tuple[list[Video], int, int]:
+    """이미 받았거나 제외한 영상(done_ids)과 그 영상과 같은 영상, 후보끼리 겹치는 영상을 뺀다.
+
+    반환: (남은 영상, 이미 받은 영상 때문에 뺀 수, 중복이라 뺀 수). 겹치면 좋아요가 많은 쪽을 남긴다.
+    """
+    by_id = {v.aweme_id: v for v in videos}
+    done_keys = {content_key(by_id[i]) for i in done_ids if i in by_id}
+    n_done = n_dup = 0
+    best: dict[str, Video] = {}
+    for v in videos:
+        if v.aweme_id in done_ids:
+            n_done += 1
+            continue
+        k = content_key(v)
+        if k in done_keys:
+            n_dup += 1
+            continue
+        cur = best.get(k)
+        if cur is None:
+            best[k] = v
+        else:
+            n_dup += 1
+            if v.digg_count > cur.digg_count:
+                best[k] = v
+    return list(best.values()), n_done, n_dup

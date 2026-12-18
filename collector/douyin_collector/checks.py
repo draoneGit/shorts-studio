@@ -1,4 +1,4 @@
-"""받은 영상 검사 묶음: 영상 중간에 사람(얼굴) → 화면 중앙 중국어 자막 순서로 검사한다.
+"""받은 영상 검사 묶음: 영상 중간에 사람(얼굴) → 중국어 자막(화면 중앙, 또는 위·아래 여러 곳) 순서로 검사한다.
 
 하나라도 걸리면 그 영상은 제외(downloads/_rejected/)하고 다음 후보를 받는다.
 """
@@ -17,9 +17,9 @@ class VideoChecks:
         """(제외?, 설명, 제외 사유 종류)"""
         details = []
         for c in self.checkers:
-            found, detail = c.check(path)
+            found, detail, *rest = c.check(path)
             if found:
-                return True, detail, c.kind
+                return True, detail, (rest[0] if rest and rest[0] else c.kind)
             details.append(detail)
         return False, " · ".join(details), ""
 

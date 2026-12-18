@@ -14,7 +14,9 @@
     "band_bottom": 0.7,
     "samples": 6,
     "min_chars": 4,
-    "min_frames": 2
+    "min_frames": 2,
+    "multi": true,
+    "multi_min_bands": 2
   },
   "round_size": 6,
   "person": {

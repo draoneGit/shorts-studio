@@ -19,9 +19,15 @@ def test_non_windows_does_nothing(tmp_path, monkeypatch):
     assert not (tmp_path / ".shortcut_made").exists()
 
 
-def test_package_icon_installed_and_refreshed(tmp_path):
+def test_package_icon_installed_with_versioned_name(tmp_path):
+    (tmp_path / "douyin_collector.ico").write_bytes(b"old")
+    (tmp_path / "icon_deadbeef.ico").write_bytes(b"old")
     dest = shortcut.install_icon(tmp_path)
-    data = dest.read_bytes()
-    assert data == shortcut.PACKAGE_ICON.read_bytes() and data[:4] == b"\x00\x00\x01\x00"
-    dest.write_bytes(b"old")
-    assert shortcut.install_icon(tmp_path).read_bytes() == data
+    assert dest.name.startswith("icon_") and dest.read_bytes() == shortcut.PACKAGE_ICON.read_bytes()
+    assert sorted(p.name for p in tmp_path.iterdir()) == [dest.name]  # 옛 아이콘 파일 정리
+    assert shortcut.install_icon(tmp_path) == dest
+
+
+def test_script_refreshes_icon_cache():
+    s = shortcut.powershell_script(shortcut.COLLECTOR_DIR / "run.bat", shortcut.COLLECTOR_DIR, None)
+    assert "ie4uinit.exe" in s and "-show" in s and s.startswith("$ErrorActionPreference")
