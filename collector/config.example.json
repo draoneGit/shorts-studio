@@ -16,5 +16,14 @@
     "min_chars": 4,
     "min_frames": 2
   },
-  "round_size": 6
+  "round_size": 6,
+  "person": {
+    "enabled": true,
+    "skip_start": 0.15,
+    "skip_end": 0.15,
+    "samples": 8,
+    "min_score": 0.8,
+    "min_face": 0.05,
+    "min_frames": 2
+  }
 }

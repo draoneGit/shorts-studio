@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import browser, keywords, store
 from .scoring import Rules, rank
-from .subtitle import CenterTextChecker, CenterTextRules
+from .checks import make_checker
 
 DEFAULT_KEYWORDS = keywords.DEFAULT_KEYWORDS
 
@@ -85,16 +85,16 @@ def cmd_download(args, cfg, passed=None) -> None:
     if not targets:
         print("다운로드할 영상이 없습니다.")
         return
-    checker = None
-    ct_rules = CenterTextRules.from_dict(cfg.get("center_text", {}))
-    if ct_rules.enabled:
-        try:
-            checker = CenterTextChecker(ct_rules)
-        except ImportError:
-            print("[경고] rapidocr 가 없어 중앙 자막 검사를 건너뜁니다:  python -m pip install -r requirements.txt")
+    checker = make_checker(cfg, args.data)
     with make_fetcher(cfg, args.profile, args.channel, args.data, sleep=args.sleep) as fetcher:
         n = download(targets, args.out, top, fetcher, checker=checker)
     print(f"다운로드 완료 {n}편 → {args.out}")
+
+
+def cmd_shortcut(args, cfg) -> None:
+    from . import shortcut
+
+    shortcut.create(args.data, force=args.force)
 
 
 def cmd_ui(args, cfg) -> None:
@@ -136,6 +136,8 @@ def main(argv=None) -> None:
         p.add_argument("--headless", action="store_true", help="브라우저 창 숨김 (캡차가 뜨면 풀 수 없음)")
         p.add_argument("--save-raw", action="store_true", help="API 원본 응답 저장 (문제 해결용)")
     sub.add_parser("select", help="수집한 영상 선별")
+    p = sub.add_parser("shortcut", help="바탕화면에 실행 아이콘 만들기 (Windows)")
+    p.add_argument("--force", action="store_true", help="이미 만든 적이 있어도 다시 만들기")
     p = sub.add_parser("ui", help="웹 화면으로 실행·진행 상황 보기")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--no-browser", action="store_true", help="브라우저를 자동으로 열지 않음")
@@ -148,7 +150,7 @@ def main(argv=None) -> None:
 
     args = ap.parse_args(argv)
     cfg = _load_config(args.config)
-    {"login": cmd_login, "search": cmd_search, "select": cmd_select, "ui": cmd_ui,
+    {"login": cmd_login, "search": cmd_search, "select": cmd_select, "ui": cmd_ui, "shortcut": cmd_shortcut,
      "download": cmd_download, "run": cmd_run}[args.cmd](args, cfg)
 
 

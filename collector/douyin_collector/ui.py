@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import browser, cookies, keywords, store
 from .scoring import Rules, rank
-from .subtitle import CenterTextChecker, CenterTextRules
+from .checks import make_checker
 
 HTML_PATH = Path(__file__).with_name("ui.html")
 STAGES = ("idle", "login", "search", "select", "download", "done", "error")
@@ -321,13 +321,7 @@ class App:
         if not targets:
             self.log("새로 받을 후보가 없습니다.")
             return 0
-        checker = None
-        ct = CenterTextRules.from_dict(cfg.get("center_text", {}))
-        if ct.enabled:
-            try:
-                checker = CenterTextChecker(ct)
-            except ImportError:
-                self.log("[경고] rapidocr 가 없어 중앙 자막 검사를 건너뜁니다.")
+        checker = make_checker(cfg, self.data, self.log)
         with self.lock:
             self._dl_base = base
             if not self.dl["want"]:

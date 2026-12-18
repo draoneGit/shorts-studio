@@ -8,8 +8,8 @@ yt-dlp 는 이 상세 정보를 서명 없이 요청해서, 도우인이 빈 응
 "Fresh cookies are needed"(쿠키 만료) 오류를 낸다. 다시 로그인해도 해결되지 않아서
 yt-dlp 는 설정(config.json 의 "downloader": "ytdlp")으로만 쓰는 예비 방식으로 남겨 둔다.
 
-checker 가 있으면 받은 영상을 바로 검사해서, 화면 중앙에 중국어 자막이 있는 영상은
-downloads/_rejected/ 로 옮기고 다음 후보를 받는다. 통과한 영상이 want 편이 될 때까지 계속한다.
+checker 가 있으면 받은 영상을 바로 검사해서, 영상 중간에 사람이 나오거나 화면 중앙에 중국어 자막이
+있는 영상은 downloads/_rejected/ 로 옮기고 다음 후보를 받는다. 통과한 영상이 want 편이 될 때까지 계속한다.
 """
 from __future__ import annotations
 
@@ -212,6 +212,9 @@ class YtDlpFetcher:
 
 # ---------------- 공통 반복 ----------------
 
+REJECT_LABELS = {"person": "영상 중간에 사람", "center_subtitle": "화면 중앙 중국어 자막"}
+
+
 def download(videos: list[Video], out: Path, want: int, fetcher, checker=None,
              log=print, on_event=None, checkpoint=None) -> int:
     """fetcher.fetch(video, out) 로 하나씩 받는다. on_event('download', row) 로 결과를 알린다."""
@@ -240,13 +243,14 @@ def download(videos: list[Video], out: Path, want: int, fetcher, checker=None,
                 try:
                     fp = fetcher.fetch(v, out)
                     archive.add(v.aweme_id)
-                    found, detail = checker.check(fp) if checker else (False, "")
+                    found, detail, *rest = checker.check(fp) if checker else (False, "")
+                    kind = (rest[0] if rest else "") or "center_subtitle"
                     row["detail"] = detail
                     if found:
                         moved = _move_rejected(fp, out)
-                        row.update(file_path=str(moved), status="rejected_center_subtitle")
+                        row.update(file_path=str(moved), status="rejected_" + kind)
                         rejected += 1
-                        log(f"   제외 (화면 중앙 중국어 자막): {detail}")
+                        log(f"   제외 ({REJECT_LABELS.get(kind, kind)}): {detail}")
                     else:
                         row.update(file_path=str(fp), status="ok")
                         ok += 1
@@ -260,9 +264,9 @@ def download(videos: list[Video], out: Path, want: int, fetcher, checker=None,
             if on_event:
                 on_event("download", dict(row, accepted=ok, want=want))
     if ok < want:
-        log(f"후보가 모자라 {ok}편만 확보했습니다 (중앙 자막으로 제외 {rejected}편).")
+        log(f"후보가 모자라 {ok}편만 확보했습니다 (사람·중앙 자막 검사로 제외 {rejected}편).")
     elif rejected:
-        log(f"중앙 자막으로 {rejected}편 제외 → {out / '_rejected'}")
+        log(f"사람·중앙 자막 검사로 {rejected}편 제외 → {out / '_rejected'}")
     return ok
 
 

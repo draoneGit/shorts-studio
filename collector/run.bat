@@ -7,6 +7,7 @@ rem  더블클릭하면: 최신 코드 받기 -> 필요한 패키지 설치 -> �
 rem  웹 화면에서 로그인, 검색, 선별, 다운로드를 실행하고 진행 상황을 봅니다.
 rem  웹 화면 없이 실행:  run.bat cli 30   (30 = 받을 개수, 기본 20편)
 rem  다시 로그인하기:     run.bat login
+rem  바탕화면 아이콘 다시 만들기: run.bat shortcut   (처음 실행할 때 한 번 자동으로 만듦)
 rem  최신 코드는 GitHub main 에서 ZIP 으로 받습니다 (git 필요 없음). 끄려면 AUTO_UPDATE=0.
 rem  로그인 정보(.douyin_profile), data, downloads, config.json 은 건드리지 않습니다.
 rem ============================================================
@@ -48,6 +49,13 @@ if "%NEED_INSTALL%"=="1" (
   %PY% -m pip install -U -r requirements.txt || goto :fail
   copy /y "requirements.txt" ".installed_requirements.txt" >nul
 )
+
+if /i "%~1"=="shortcut" (
+  %PY% -m douyin_collector shortcut --force
+  goto :end
+)
+rem 처음 한 번: 바탕화면에 실행 아이콘 만들기 (실패해도 계속)
+%PY% -m douyin_collector shortcut 2>nul
 
 if /i "%~1"=="login" goto :login
 if /i "%~1"=="cli" goto :cli
