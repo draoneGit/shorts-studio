@@ -108,3 +108,26 @@ def test_cookie_upload(tmp_path, monkeypatch):
         assert not list(tmp_path.rglob("*cookie*"))  # 쿠키 내용을 파일로 남기지 않음
     finally:
         httpd.shutdown()
+
+
+def test_delete_and_restore_candidates(tmp_path):
+    app = _app(tmp_path)
+    httpd, base = _serve(app)
+    try:
+        def post(path, body):
+            req = urllib.request.Request(base + path, data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"})
+            return json.loads(urllib.request.urlopen(req).read())
+
+        assert [c["id"] for c in json.loads(_get(base + "/api/candidates")[1])] == ["1"]
+        assert post("/api/delete", {"ids": ["1"]})["deleted"] == 1
+        assert json.loads(_get(base + "/api/candidates")[1]) == []
+        assert json.loads(_get(base + "/api/state?since=0")[1])["deleted"] == 1
+        # 다시 검색해서 같은 영상이 들어와도 숨겨진 채로
+        coll = store.load_collected(tmp_path / "data" / "collected.jsonl")
+        store.save_collected(tmp_path / "data" / "collected.jsonl", coll)
+        assert app.ranked()[0] == []
+        assert post("/api/restore_deleted", {})["restored"] == 1
+        assert [c["id"] for c in json.loads(_get(base + "/api/candidates")[1])] == ["1"]
+    finally:
+        httpd.shutdown()
