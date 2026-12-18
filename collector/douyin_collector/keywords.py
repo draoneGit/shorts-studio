@@ -51,3 +51,25 @@ def load_start(path: Path) -> int:
 def save_start(path: Path, value: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"next": value}), encoding="utf-8")
+
+
+# 검색어를 한 바퀴 다 돌았는데도 목표 편수가 안 차면, 다음 바퀴부터는 검색어 뒤에 이 말을 붙여
+# 도우인이 다른 결과를 보여 주게 한다 (같은 검색어를 그대로 다시 찾으면 같은 영상만 나옴).
+LAP_SUFFIXES = ["简单", "快手", "营养", "10分钟", "教程", "做法", "家常", "懒人", "一周不重样", "幼儿园",
+                "小学生", "高颜值", "无油", "空气炸锅", "早饭"]
+
+
+def lap_keywords(batch: list[str], lap: int) -> list[str]:
+    """lap 0 은 검색어 그대로, 1 부터는 꾸밈말을 붙인다. 이미 그 말이 들어 있으면 다음 꾸밈말."""
+    if lap <= 0:
+        return list(batch)
+    out = []
+    for i, k in enumerate(batch):
+        for j in range(len(LAP_SUFFIXES)):
+            suf = LAP_SUFFIXES[(lap - 1 + j) % len(LAP_SUFFIXES)]
+            if suf not in k:
+                out.append(f"{k} {suf}")
+                break
+        else:
+            out.append(k)
+    return out

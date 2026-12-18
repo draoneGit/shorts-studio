@@ -226,7 +226,9 @@ $("dlsel").onclick = async () => {
   selected.clear(); updateSelUI(); poll();
 };
 
+let lastState = null;
 function render(s) {
+  lastState = s;
   running = s.running;
   document.querySelectorAll("[data-action]").forEach((b) => b.disabled = s.running);
   $("cookiebtn").disabled = s.running;
@@ -261,7 +263,7 @@ function render(s) {
   });
   const se = s.search;
   const rd = s.round || {};
-  $("s-search").textContent = (rd.total ? `라운드 ${rd.index}/${rd.total} · ` : "") + (se.total ? `검색어 ${se.index}/${se.total} · ${se.keyword} · ${se.found}개` : "-");
+  $("s-search").textContent = (rd.total ? `${rd.lap > 1 ? rd.lap + "바퀴 · " : ""}라운드 ${rd.index}/${rd.total} · ` : "") + (se.total ? `검색어 ${se.index}/${se.total} · ${se.keyword} · ${se.found}개` : "-");
   $("b-search").style.width = se.total ? (100 * se.index / se.total) + "%" : "0";
   const d = s.download;
   $("s-download").textContent = d.want ? `${d.accepted} / ${d.want}편 확보` : "-";
@@ -282,7 +284,9 @@ function render(s) {
 async function loadLists() {
   const [cands, dls] = await Promise.all([api("/api/candidates"), api("/api/downloads")]);
   const passed = cands.filter((c) => c.passed);
-  $("s-select").textContent = cands.length ? `${cands.length}개 중 ${passed.length}개 통과` : "-";
+  const hd = lastState && lastState.hidden || {};
+  const hid = (hd.done || hd.dup) ? ` · 이미 받음 ${hd.done || 0} · 중복 ${hd.dup || 0} 뺌` : "";
+  $("s-select").textContent = cands.length ? `${cands.length}개 중 ${passed.length}개 통과${hid}` : "-";
   $("c-cand").textContent = `${passed.length}/${cands.length}`;
   const show = $("onlypass").checked ? passed : cands;
   shown = show.slice(0, 300);

@@ -167,3 +167,17 @@ def test_special_line_breaks_in_title_survive_save_and_load(tmp_path):
     coll = {"u1": v}
     store.save_collected(p, coll)
     assert store.load_collected(p)["u1"].title == v.title
+
+
+def test_dedupe_by_id_and_content_key():
+    from douyin_collector.parse import Video
+    from douyin_collector.store import content_key, dedupe
+
+    a = Video(aweme_id="1", url="", title="宝宝早餐 鸡蛋饼做法 #早餐", duration_s=45.2, digg_count=100)
+    a2 = Video(aweme_id="2", url="", title="宝宝早餐鸡蛋饼做法！ #宝宝辅食", duration_s=44.8, digg_count=900)  # 다시 올린 같은 영상
+    b = Video(aweme_id="3", url="", title="南瓜小米粥 简单好喝", duration_s=60, digg_count=50)
+    c = Video(aweme_id="4", url="", title="南瓜小米粥简单好喝", duration_s=60.3, digg_count=70)
+    d = Video(aweme_id="5", url="", title="早餐", duration_s=60)  # 제목이 짧으면 ID 로만 구분
+    assert content_key(a) == content_key(a2) and content_key(d) == "id:5"
+    kept, n_done, n_dup = dedupe([a, a2, b, c, d], done_ids={"3"})
+    assert [v.aweme_id for v in kept] == ["2", "5"] and n_done == 1 and n_dup == 2

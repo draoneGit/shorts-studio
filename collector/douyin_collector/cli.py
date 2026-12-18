@@ -64,7 +64,15 @@ def cmd_select(args, cfg) -> list:
         raise SystemExit("수집된 영상이 없습니다. 먼저 search 를 실행하세요.")
     rules = Rules.from_dict(cfg.get("rules", {}))
     manual = store.load_manual_scores(args.data / "manual_scores.csv")
-    judged = rank(list(collected.values()), rules, manual)
+    from .download import Archive
+
+    for vid in store.load_deleted(args.data / "deleted.json"):
+        collected.pop(vid, None)
+    out_dir = getattr(args, "out", None) or Path("downloads")
+    videos, n_done, n_dup = store.dedupe(list(collected.values()), Archive(out_dir / "archive.txt").ids)
+    if n_done or n_dup:
+        print(f"이미 받은 영상 {n_done}개, 중복 영상 {n_dup}개는 후보에서 뺍니다.")
+    judged = rank(videos, rules, manual)
     out = args.data / "candidates.csv"
     store.save_candidates(out, judged)
     passed = [j for j in judged if j.passed]
